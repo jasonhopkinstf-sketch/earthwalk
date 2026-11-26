@@ -106,6 +106,10 @@ export interface Way {
   name: string; lat: number; lon: number; path?: [number, number][];
   /** A long drive: `path` is only its first leg, and ends on the way to the place. */
   more?: boolean;
+  /** The country drives on the left: which side of `path` the kerb is, for a car that steers round what stands there. */
+  left?: boolean;
+  /** The width in metres of the narrowest road on `path`: how far a car on it can draw in to its kerb, to let another by. */
+  w?: number;
 }
 /** A rider nearer than this to the end of a leg of a long drive is sent the next leg. */
 const ONWARD_NEAR_M = 400;
@@ -117,9 +121,9 @@ const ONWARD_NEAR_M = 400;
 const ONWARD_TRIES = 5;
 const ONWARD_AGAIN_MS = 6000;
 /** A taxi somebody called: where it is coming from (`path`, ending beside them), where it will take them, and who is aboard. */
-interface Taxi { thing: number; by: string; name: string; path: [number, number][]; at: number; until: number; dest: Way; aboard: string | null; remarks: number; nextRemark: number }
+interface Taxi { thing: number; by: string; name: string; path: [number, number][]; at: number; until: number; dest: Way; left: boolean; w: number; aboard: string | null; remarks: number; nextRemark: number }
 /** What `cab` finds for a caller: where they want to go, and the road the taxi comes along. */
-export interface Cab { dest: Way; pickup: [number, number][] }
+export interface Cab { dest: Way; pickup: [number, number][]; left?: boolean; w?: number }
 /** Where a place is, when the game asking already knows (from an answer of the guide): then its name is not looked up. */
 export interface Spot { lat: number; lon: number }
 
@@ -525,7 +529,7 @@ export class Rooms {
         if (!cab) { send({ t: "error", code: "nowhere", text: `No taxi could find "${place}"` }); return; }
         for (const old of [...room.taxis.values()]) if (old.by === me.id && !old.aboard) this.dismiss(room, old.thing); // one at a time
         const thing = (hash32(parseInt(me.id, 16) | 0, (now & 0x7fffffff) ^ room.taxis.size) >>> 0) || 1;
-        const called: Taxi = { thing, by: me.id, name: this.talker.greet(thing, "taxi").name, path: cab.pickup, at: Date.now(), until: Date.now() + TAXI_WAIT_MS, dest: cab.dest, aboard: null, remarks: 0, nextRemark: 0 };
+        const called: Taxi = { thing, by: me.id, name: this.talker.greet(thing, "taxi").name, path: cab.pickup, left: !!cab.left, w: cab.w ?? 0, at: Date.now(), until: Date.now() + TAXI_WAIT_MS, dest: cab.dest, aboard: null, remarks: 0, nextRemark: 0 };
         room.taxis.set(thing, called);
         this.broadcast(room, this.publicTaxi(called));
       } else if (msg.t === "guide" && room) {
@@ -952,7 +956,7 @@ export class Rooms {
     if (m.ws.readyState !== m.ws.OPEN) return;
     m.ws.send(JSON.stringify({
       t: "order", thing, sp, act: "goto", name: way.name, lat: +way.lat.toFixed(7), lon: +way.lon.toFixed(7),
-      ...(way.path ? { path: way.path } : {}), ...(end ? { more: true } : {}), ...(onward ? { onward: true } : {}),
+      ...(way.path ? { path: way.path } : {}), ...(way.path && way.left ? { left: true } : {}), ...(way.path && way.w ? { w: way.w } : {}), ...(end ? { more: true } : {}), ...(onward ? { onward: true } : {}),
     }));
   }
 
@@ -1040,7 +1044,7 @@ export class Rooms {
 
   /** What everyone is told of a taxi: where it comes from and when it set off, so each game can draw it arriving. */
   private publicTaxi(x: Taxi): unknown {
-    return { t: "taxi", thing: x.thing, by: x.by, name: x.name, path: x.path, at: x.at, until: x.until, dest: x.dest.name };
+    return { t: "taxi", thing: x.thing, by: x.by, name: x.name, path: x.path, ...(x.left ? { left: true } : {}), ...(x.w ? { w: x.w } : {}), at: x.at, until: x.until, dest: x.dest.name };
   }
 
   /** A taxi nobody boarded goes away. */

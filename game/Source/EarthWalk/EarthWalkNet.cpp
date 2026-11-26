@@ -910,6 +910,8 @@ namespace
 		Json.TryGetNumberField(TEXT("until"), Out.Until);
 		Json.TryGetBoolField(TEXT("more"), Out.bMore);
 		Json.TryGetBoolField(TEXT("onward"), Out.bOnward);
+		Json.TryGetBoolField(TEXT("left"), Out.bLeft);
+		Json.TryGetNumberField(TEXT("w"), Out.W);
 		const TArray<TSharedPtr<FJsonValue>>* To = nullptr;
 		if (Json.TryGetArrayField(TEXT("to"), To) && To->Num() >= 2 && (*To)[0].IsValid() && (*To)[1].IsValid())
 		{
@@ -950,6 +952,8 @@ namespace
 		Json.TryGetStringField(TEXT("dest"), Out.Dest);
 		Json.TryGetNumberField(TEXT("at"), Out.At);
 		Json.TryGetNumberField(TEXT("until"), Out.Until);
+		Json.TryGetBoolField(TEXT("left"), Out.bLeft);
+		Json.TryGetNumberField(TEXT("w"), Out.W);
 		return Out.Path.Num() > 0;
 	}
 

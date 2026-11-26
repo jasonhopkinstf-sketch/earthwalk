@@ -568,7 +568,10 @@ void AEarthLife::Sync(const FVector2D& Me)
 		for (const FCar* Car : Trips)
 		{
 			EarthLife::SetSpots(Car->Trip, Spots);
+			EarthLife::MoreSpots(Car->Trip, Standing);
 		}
+		KerbSpots = MoveTemp(Spots);
+		++SpotsRev;
 	}
 	// Far-off animals are forgotten; they are calm again by the time we return.
 	if (States.Num() > 600)
@@ -583,6 +586,50 @@ void AEarthLife::Sync(const FVector2D& Me)
 	{
 		TrainStates.Reset();
 	}
+}
+
+void AEarthLife::Guide(uint32 Thing, const TSharedPtr<EarthLife::FTrip>& Trip, const TSharedPtr<EarthLife::FGiveState>& St, double Along, double Pace, bool bAt, double AtX, double AtY, double AtYaw)
+{
+	if (!Trip.IsValid() || !St.IsValid())
+	{
+		return;
+	}
+	FGuided& G = Guides.FindOrAdd(Thing);
+	G.Trip = Trip;
+	G.St = St;
+	G.Along = Along;
+	G.Pace = Pace;
+	G.bAt = bAt;
+	G.AtX = AtX;
+	G.AtY = AtY;
+	G.AtYaw = AtYaw;
+	Spotted(*Trip);
+}
+
+const EarthLife::FTrip& AEarthLife::Spotted(const EarthLife::FTrip& Trip) const
+{
+	if (Trip.SpotsRev != SpotsRev)
+	{
+		Trip.SpotsRev = SpotsRev;
+		EarthLife::SetSpots(Trip, KerbSpots);
+		EarthLife::MoreSpots(Trip, Standing);
+	}
+	return Trip;
+}
+
+double AEarthLife::Hold(uint64 Key) const
+{
+	const uint64 Kind = Key >> 32;
+	if (Kind == 2 || Kind == 3) // the two ends of a trip
+	{
+		const double* Found = Rests.Find(Key);
+		return Found ? *Found : 0.0;
+	}
+	if (Kind == 4) // a car left standing, or a taxi waiting
+	{
+		return StandsNow.Contains(Key) ? 1.0 : 0.0;
+	}
+	return Taken.Contains(static_cast<uint32>(Key)) ? 0.0 : 1.0; // a parked car, until somebody drives it off
 }
 
 void AEarthLife::Update(const AEarthWorld* World, float DeltaSeconds, double SharedTime, const TArray<FVector>& PlayersCm, const FVector& Ears)
@@ -1039,22 +1086,124 @@ void AEarthLife::DrawTraffic(const AEarthWorld* World, double Dt, double T, cons
 			{
 				continue;
 			}
-			FCarState& St = CarStates.FindChecked(C.Trip->Id);
-			if (T > St.TootAt)
+			// (A guided car keeps no state here but when it last tooted.)
+			double& TootAt = C.bGuide ? GuideTootAt.FindOrAdd(C.Id) : CarStates.FindChecked(C.Id).TootAt;
+			if (T > TootAt)
 			{
-				St.TootAt = T + 4.0;
+				TootAt = T + 4.0;
 				double Ground = 0.0;
 				const bool bGround = World->TerrainHeightAt(Pose.X, Pose.Y, Ground);
 				if (Sounds)
 				{
-					Sounds->Play(TEXT("toot"), Engine(Pose.X, (bGround ? Ground + Pose.Lift : 0.0) + 1.0, Pose.Y), 0.9 + 0.2 * EarthLife::Unit(C.Trip->Id, 9), EarsNow);
+					Sounds->Play(TEXT("toot"), Engine(Pose.X, (bGround ? Ground + Pose.Lift : 0.0) + 1.0, Pose.Y), 0.9 + 0.2 * EarthLife::Unit(C.Id, 9), EarsNow);
 				}
 			}
 			return true;
 		}
 		return false;
 	};
-	EarthLife::GiveWay(Giving, T, Dt, [this](uint32 ParkedId) { return Taken.Contains(ParkedId); }, InWay);
+	// And the cars that keep no timetable (traffic.js, in `draw`). A guided one takes its turn with the rest. One
+	// that somebody drives with their own hands, or has left standing, the others wait for; and standing, it is
+	// gone round like a car at the kerb.
+	TArray<EarthLife::FSpotAt> StandingNow;
+	TArray<const FEarthThing*> LooseMounts;
+	TMap<uint32, FLooseCar> LooseNow;
+	uint64 StandSign = 0;
+	for (const FEarthThing& M : Mounts)
+	{
+		if ((M.Sp != TEXT("car") && M.Sp != TEXT("taxi")) || Guides.Contains(M.Thing) || LooseNow.Contains(M.Thing))
+		{
+			continue;
+		}
+		FLooseCar L;
+		L.X = M.X;
+		L.Z = M.Z;
+		L.At = T;
+		if (const FLooseCar* Was = LooseCars.Find(M.Thing))
+		{
+			// How fast it goes, from where it was a moment ago: nobody tells us a friend's speed.
+			L.Give = Was->Give;
+			L.Speed = Was->Speed;
+			if (T > Was->At && T - Was->At < 1.0)
+			{
+				const double Since = T - Was->At;
+				L.Speed = Was->Speed + (std::hypot(M.X - Was->X, M.Z - Was->Z) / Since - Was->Speed) * (1.0 - std::exp(-8.0 * Since));
+			}
+		}
+		if (!M.bMoving && L.Speed < 0.5)
+		{
+			StandingNow.Add({ M.X, M.Z, EarthLife::StandingKey(M.Thing) });
+			StandSign += (uint64(M.Thing) + 1) * 2654435761ull + uint64(int64(FMath::RoundToInt(M.X * 2.0))) * 40503ull + uint64(int64(FMath::RoundToInt(M.Z * 2.0))) * 69069ull;
+		}
+		LooseNow.Add(M.Thing, L);
+		LooseMounts.Add(&M);
+	}
+	LooseCars = MoveTemp(LooseNow);
+	StandsNow.Reset();
+	for (const EarthLife::FSpotAt& S : StandingNow)
+	{
+		StandsNow.Add(S.Key);
+	}
+	if (StandSign != StandingSign)
+	{
+		StandingSign = StandSign;
+		Standing = MoveTemp(StandingNow);
+		++SpotsRev;
+		for (const FCar* Car : Trips)
+		{
+			EarthLife::MoreSpots(Car->Trip, Standing);
+		}
+	}
+	for (const FEarthThing* M : LooseMounts)
+	{
+		FLooseCar& L = LooseCars.FindChecked(M->Thing);
+		EarthLife::FGivingCar G;
+		G.bLoose = true;
+		G.Id = M->Thing;
+		G.St = &L.Give;
+		G.LooseX = M->X;
+		G.LooseY = M->Z;
+		G.LooseYaw = (-M->Yaw * 180.0) / Pi;
+		G.LooseSpeed = M->bMoving ? L.Speed : 0.0;
+		Giving.Add(G);
+	}
+	for (const TPair<uint32, FGuided>& Pair : Guides)
+	{
+		EarthLife::FGivingCar G;
+		G.bGuide = true;
+		G.Id = Pair.Key;
+		G.Trip = &Spotted(*Pair.Value.Trip);
+		G.St = Pair.Value.St.Get();
+		G.Along = Pair.Value.Along;
+		G.GuidePace = Pair.Value.Pace;
+		G.bAt = Pair.Value.bAt;
+		G.AtX = Pair.Value.AtX;
+		G.AtY = Pair.Value.AtY;
+		G.AtYaw = Pair.Value.AtYaw;
+		Giving.Add(G);
+	}
+	// (A spot's key says whose it is: a parked car's is empty once it is driven off, a standing car's while it is not standing there.)
+	const auto Gone = [this](uint64 Key) { return (Key >> 32) == 4 ? !StandsNow.Contains(Key) : Taken.Contains(static_cast<uint32>(Key)); };
+	EarthLife::GiveWay(Giving, T, Dt, Gone, InWay, &Rests);
+	// -EWCarsLog: every guided car that is waiting for another, or out round one at the kerb, every two seconds, for tests.
+	static const bool bGuideLog = FParse::Param(FCommandLine::Get(), TEXT("EWCarsLog"));
+	if (bGuideLog)
+	{
+		static double GuideLogAt = 0.0;
+		if (FPlatformTime::Seconds() > GuideLogAt)
+		{
+			for (const EarthLife::FGivingCar& G : Giving)
+			{
+				if (G.bGuide && (G.St->bByCar || G.Pose.bOver || G.St->Tuck > 0.0))
+				{
+					GuideLogAt = FPlatformTime::Seconds() + 2.0;
+					UE_LOG(LogTemp, Display, TEXT("EarthWalk: cars: guided %lld, %.0f m of %.0f, at %.1f east %.1f south: %s%s%s, %.1f s behind, %d kerb spots"), int64(G.Id), G.Along, G.Trip->Length, G.Pose.X, G.Pose.Y,
+						G.St->bByCar ? TEXT("waiting for a car") : TEXT("going"), G.Pose.bOver ? TEXT(", out round a car at the kerb") : TEXT(""), G.St->Tuck > 0.0 ? TEXT(", drawn in to its kerb") : TEXT(""), G.St->Lag, G.Trip->Spots.Num());
+				}
+			}
+		}
+	}
+	Guides.Reset();
 	for (int32 i = 0; i < OnTrips.Num(); ++i)
 	{
 		const EarthLife::FTripPose& Pose = Giving[i].Pose;

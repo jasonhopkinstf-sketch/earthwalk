@@ -93,6 +93,8 @@ public:
 	/** Being taken somewhere: the way to go (north and east, one unit long) and how much of the mount's pace to use. Cleared and set again each frame. */
 	void SetAutopilot(const FVector2D& NorthEast, double Pace);
 	void ClearAutopilot() { bAutopilot = false; }
+	/** For tests: the picture asked for with -EWShot is taken in so many seconds, if it was to be later than that. */
+	void ShotSoon(float Seconds) { if (ShotCountdown > Seconds) { ShotCountdown = Seconds; } }
 	/** True while the player holds W, A, S or D. */
 	bool IsSteering() const { return bSteering; }
 	/**

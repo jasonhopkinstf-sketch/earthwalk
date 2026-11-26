@@ -3,13 +3,16 @@
 // in the same place. What a car does about a player in its way (it stops and toots) is worked out
 // here, from the player positions we already have; and so is what it does about other cars: it
 // steers out round the ones at the kerb and gives way to the ones on the move (trafficmotion.js).
+// Taxis, and cars that are driving somebody to a place, are told to it by taxi.js and orders.js (`guide`)
+// and take their turn with the rest; a car somebody drives with their own hands, or has left standing, is
+// one the others go round or wait for.
 //
 // Cars are drawn through Life's instanced meshes, with the figures of liferigs.js.
 
 import * as THREE from "three";
 import { hash32 } from "./lifemotion.js";
 import { BODIES, VEHICLES } from "./liferigs.js";
-import { giveWay, headingAt, joinOf, liftAt, pointAt, prepare, restPose, runPose, setSpots, stopsAlong, THROUGH_DWELL_S, trainPose, tripPose } from "./trafficmotion.js";
+import { giveWay, headingAt, joinOf, liftAt, moreSpots, pointAt, prepare, restPose, runPose, setSpots, stopsAlong, THROUGH_DWELL_S, trainPose, tripPose } from "./trafficmotion.js";
 
 const SHOW_M = 220;
 const MAX_PARKED = 40;
@@ -63,6 +66,15 @@ export class Traffic {
     /** The cars and railway carriages near enough to hop on, as drawn last frame. */
     this.rideable = [];
     this.states = new Map(); // car id -> { lag, yaw, tooted }
+    /** The guided cars of this frame, by identity: a taxi coming for its fare, a car driving somebody (see `guide`). */
+    this.guides = new Map();
+    /** How much stands at each kerb spot just now, as giveWay last had it: for whoever works out a guided car's place. */
+    this.hold = () => 1;
+    /** What stands at the kerbs (sync), what has been left standing besides (draw), and a count that goes up when either changes. */
+    this.spots = [];
+    this.standing = [];
+    this.spotsRev = 0;
+    this.loose = new Map(); // a car somebody drives, or has left: thing -> { x, z, at, speed, st }
     this.shown = 0;
     this.euler = new THREE.Euler(0, 0, 0, "YXZ");
     this.q = new THREE.Quaternion();
@@ -143,9 +155,35 @@ export class Traffic {
           spots.push({ x: at.x, y: at.y, key: `${far ? "b" : "a"}${trip.id}` });
         }
       }
-      for (const { trip } of this.trips) setSpots(trip, spots.filter((s) => s.key !== `a${trip.id}` && s.key !== `b${trip.id}`));
+      for (const { trip } of this.trips) {
+        setSpots(trip, spots.filter((s) => s.key !== `a${trip.id}` && s.key !== `b${trip.id}`));
+        if (this.standing.length > 0) moreSpots(trip, this.standing);
+      }
+      this.spots = spots;
+      this.spotsRev++;
     }
     if (this.states.size > 300) this.states.clear();
+  }
+
+  /**
+   * A guided car, told to the traffic every frame it is on its way: a taxi coming for its fare, or a car or a
+   * taxi driving somebody to a place. `trip` is its way (guideTrip of trafficmotion.js), `along` how many
+   * metres down it the car is, `pace` how fast it goes when nothing holds it, `st` its own state, kept by
+   * whoever moves it ({ lag: 0 } to begin with), and `at`, when given, where it really is ({ x, y, yaw }).
+   * After the frame's giving way, `st.rate` says how far it is held back (1: standing) and `st.lag` how long.
+   */
+  guide(thing, g) {
+    this.guides.set(thing, g);
+    this.spotted(g.trip);
+  }
+
+  /** Tells a guided car's way what stands beside it, when that has changed since it was last told. */
+  spotted(trip) {
+    if (trip.rev === this.spotsRev) return trip;
+    trip.rev = this.spotsRev;
+    setSpots(trip, this.spots);
+    moreSpots(trip, this.standing.filter((s) => s.key !== `m${trip.id}`));
+    return trip;
   }
 
   /** Every car out on a trip near the player at shared time `t`, in scene metres (for the tests). */
@@ -190,7 +228,7 @@ export class Traffic {
         const ahead = (p.x - pose.x) * fx + (p.z - pose.y) * fz;
         const aside = Math.abs((p.x - pose.x) * fz - (p.z - pose.y) * fx);
         if (!(ahead > 1 && ahead < 8 && aside < 1.6)) continue;
-        if (t > car.st.tootAt) {
+        if (t > (car.st.tootAt ?? 0)) {
           car.st.tootAt = t + 4;
           this.sounds.play("toot", pose.x, (this.world.groundHeight(pose.x, pose.y) ?? 0) + 1, pose.y, 0.9 + 0.2 * unit(car.trip.id, 9));
         }
@@ -198,9 +236,39 @@ export class Traffic {
       }
       return false;
     };
-    giveWay(out, t, dt, { gone: (key) => !!taken?.has(Number(key.slice(1))), also: inWay });
+    // And the cars that keep no timetable. A guided one takes its turn with the rest. One that somebody drives
+    // with their own hands, or has left standing, the others wait for; and standing, it is gone round like a
+    // car at the kerb.
+    const standing = [];
+    const loose = new Map();
+    for (const m of this.riding?.mounts ?? []) {
+      if ((m.sp !== "car" && m.sp !== "taxi") || this.guides.has(m.thing)) continue;
+      const was = this.loose.get(m.thing);
+      const l = { x: m.x, z: m.z, at: t, speed: 0, st: was?.st ?? { lag: 0 } };
+      // How fast it goes, from where it was a moment ago: nobody tells us a friend's speed.
+      if (was && t > was.at && t - was.at < 1) l.speed = was.speed + (Math.hypot(m.x - was.x, m.z - was.z) / (t - was.at) - was.speed) * ease(8, t - was.at);
+      else if (was) l.speed = was.speed;
+      loose.set(m.thing, l);
+      if (!m.moving && l.speed < 0.5) standing.push({ x: m.x, y: m.z, key: `m${m.thing}`, sign: `${m.thing}:${Math.round(m.x * 2)}:${Math.round(m.z * 2)}` });
+      out.push({ trip: { id: m.thing }, st: l.st, loose: { x: m.x, y: m.z, yaw: (-m.yaw * 180) / Math.PI, speed: m.moving ? l.speed : 0 } });
+    }
+    this.loose = loose;
+    const sign = standing.map((s) => s.sign).sort().join();
+    if (sign !== this.standingSign) {
+      this.standingSign = sign;
+      this.standing = standing;
+      this.spotsRev++;
+      for (const { trip } of this.trips) moreSpots(trip, standing);
+    }
+    for (const [thing, g] of this.guides) out.push({ trip: this.spotted(g.trip), st: g.st, guide: g, thing });
+    this.guides.clear();
+    // (A spot's key is a letter and whose it is: a parked car's is empty once it is driven off, a standing car's while it is not standing there.)
+    const standsNow = new Set(standing.map((s) => s.key));
+    const gone = (key) => (key.charCodeAt(0) === 109 ? !standsNow.has(key) : !!taken?.has(Number(key.slice(1))));
+    this.hold = giveWay(out, t, dt, { gone, also: inWay }).hold;
     const near = [];
     for (const car of out) {
+      if (!car.rig) continue; // (a guided or a loose car: whoever moves it draws it)
       const d = Math.hypot(car.pose.x - me.x, car.pose.y - me.z);
       if (d <= SHOW_M) near.push({ car, st: car.st, pose: car.pose, d });
     }

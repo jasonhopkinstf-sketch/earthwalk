@@ -1208,6 +1208,10 @@ void UEarthCompany::SetOff(const FEarthOrder& Order)
 		Trip.bHasBest = false;
 		Trip.Held = 0.0;
 		Trip.Hops = 0;
+		if (Trip.Guide.IsValid())
+		{
+			Driven(Order, Px, Pz);
+		}
 		UE_LOG(LogTemp, Display, TEXT("EarthWalk: trip: the next leg to %s, %d points%s"), *Trip.Name, Trip.Path.Num(), Trip.bMore ? TEXT(", and more to come") : TEXT(", the last"));
 		return;
 	}
@@ -1243,6 +1247,10 @@ void UEarthCompany::SetOff(const FEarthOrder& Order)
 				Trip.I = K;
 			}
 		}
+		if (bByRoad && MineMount->Top > 0.0)
+		{
+			Driven(Order, Px, Pz);
+		}
 		Notice(FString::Printf(TEXT("%s to %s. Steer (WASD) to take over."), bByRoad ? TEXT("Driving") : TEXT("Riding"), *Order.Name));
 	}
 	else
@@ -1255,6 +1263,16 @@ void UEarthCompany::SetOff(const FEarthOrder& Order)
 		RemountSp = Order.Sp;
 		Off();
 		Me->TeleportToGeo(Order.Lat, Order.Lon);
+	}
+}
+
+void UEarthCompany::Driven(const FEarthOrder& Order, double Px, double Pz)
+{
+	Trip.Guide = MakeShared<EarthLife::FTrip>(EarthLife::GuideTrip(Order.Thing, Order.bLeft, Trip.Path, Order.W > 0.0 ? Order.W : 0.0));
+	Trip.Along = EarthLife::AlongOf(*Trip.Guide, Px, Pz).Along;
+	if (!Trip.Give.IsValid())
+	{
+		Trip.Give = MakeShared<EarthLife::FGiveState>();
 	}
 }
 
@@ -1304,12 +1322,35 @@ void UEarthCompany::Steer(double Dt)
 	// van, the corner of a house the map has standing in the street. Only when that has not helped a
 	// dozen times, or there is no road to follow, is the rest done in one jump. Getting nearer means
 	// passing a point of the way, or closing on the next.
-	const FVector2D Ahead = Trip.Path[Trip.I];
-	const double Short = (Trip.Path.Num() - Trip.I) * 1000.0 + std::hypot(Ahead.X - Px, Ahead.Y - Pz);
-	if (!Trip.bHasBest || Short < Trip.Best - 1.5)
+	// A drive along a road is a guided car's: where along its way it is (the nearest point of the stretch it was
+	// last on, never one behind that), and standing to let another car by is not being held up.
+	constexpr double DrivenEndM = 1.5; // such a car is there when it has this little of its way left
+	AEarthLife* Life = World.IsValid() ? World->GetLife() : nullptr;
+	const bool bGuided = Trip.Guide.IsValid() && Trip.Give.IsValid() && Life != nullptr;
+	double OffWay = 0.0;
+	if (bGuided)
 	{
+		const EarthLife::FTrip& Way = Life->Spotted(*Trip.Guide);
+		EarthLife::FAlong Here = EarthLife::AlongOf(Way, Px, Pz, Trip.Along - 5.0, Trip.Along + 40.0);
+		if (Here.D > 1e9)
+		{
+			Here = EarthLife::AlongOf(Way, Px, Pz);
+		}
+		Trip.Along = FMath::Max(Trip.Along, FMath::Min(Way.Length, Here.Along));
+		OffWay = Here.D < 1e9 ? Here.D : 0.0;
+		// (The point of the way it is making for, as the rest of this reckons it.)
+		while (Trip.I < Trip.Path.Num() - 1 && Trip.I < Way.N && Way.Dist[Trip.I] < Trip.Along + 0.01)
+		{
+			++Trip.I;
+		}
+	}
+	const FVector2D Ahead = Trip.Path[Trip.I];
+	const double Short = bGuided ? Trip.Guide->Length - Trip.Along + OffWay : (Trip.Path.Num() - Trip.I) * 1000.0 + std::hypot(Ahead.X - Px, Ahead.Y - Pz);
+	const bool bWaiting = bGuided && Trip.Give->Rate > 0.3;
+	if (!Trip.bHasBest || Short < Trip.Best - 1.5 || bWaiting)
+	{
+		Trip.Best = Trip.bHasBest ? FMath::Min(Short, Trip.Best) : Short;
 		Trip.bHasBest = true;
-		Trip.Best = Short;
 		Trip.Held = 0.0;
 	}
 	else
@@ -1336,7 +1377,7 @@ void UEarthCompany::Steer(double Dt)
 		Trip.Held = 2.0;
 	}
 	// (Standing at the end of a leg of a long drive, the next not yet come: that is a wait, and nothing is in the way.)
-	const bool bLegEnd = Trip.bMore && Trip.I == Trip.Path.Num() - 1 && std::hypot(Ahead.X - Px, Ahead.Y - Pz) < ArrivedM;
+	const bool bLegEnd = Trip.bMore && (bGuided ? Trip.Guide->Length - Trip.Along < DrivenEndM : Trip.I == Trip.Path.Num() - 1 && std::hypot(Ahead.X - Px, Ahead.Y - Pz) < ArrivedM);
 	if (Trip.Held > 1.5 && Trip.Path.Num() > 1 && Trip.Hops < 12 && !bLegEnd)
 	{
 		int32 J = Trip.I;
@@ -1368,6 +1409,63 @@ void UEarthCompany::Steer(double Dt)
 		RemountSp = Was.Sp;
 		Off();
 		Me->TeleportToGeo(Was.EndLat, Was.EndLon);
+		return;
+	}
+	if (bGuided)
+	{
+		const EarthLife::FTrip& Way = *Trip.Guide;
+		EarthLife::FGiveState& Give = *Trip.Give;
+		const double ToGo = Way.Length - Trip.Along;
+		if (Trip.bMore && ToGo < DrivenEndM)
+		{
+			return; // the end of a leg: here it waits for the next, and after five seconds goes the quick way
+		}
+		if (ToGo < DrivenEndM)
+		{
+			Trip.bOn = false;
+			Notice(FString::Printf(TEXT("Here we are: %s."), *Trip.Name));
+			return;
+		}
+		// It steers for a point of its way a little ahead: its lane, or out round a car at the kerb. Held back for
+		// another car it slows and stands (Rate goes to 1), and sets off again when the way is clear; standing, it
+		// draws in to its kerb where there is room, to let the other by.
+		const double Base = ToGo < 20.0 && !Trip.bMore ? 0.4 : 0.8;
+		const double Go = FMath::Clamp(1.0 - Give.Rate, 0.0, 1.0);
+		const auto Hold = [Life](uint64 Key) { return Life->Hold(Key); };
+		const EarthLife::FGuideAim Aim = EarthLife::GuideAim(Way, Trip.Along, Px, Pz, MineMount->Speed * Base * Dt, Hold, Give.Tuck, Go, Give.Tight);
+		const double Dx = Aim.X - Px, Dz = Aim.Y - Pz;
+		const double Far = std::hypot(Dx, Dz);
+		// (The engine's yaw is a compass heading: nought north, ninety east.)
+		Life->Guide(Trip.Thing, Trip.Guide, Trip.Give, Trip.Along, MineMount->Speed * Base, true, Px, Pz, PC ? PC->GetControlRotation().Yaw : Aim.Yaw);
+		// -EWShotOut: the test picture (-EWShot, with a long -EWShotDelay) is taken the moment the car that is driving
+		// me is beside a car at the kerb and out round it.
+		static const bool bShotOut = FParse::Param(FCommandLine::Get(), TEXT("EWShotOut"));
+		if (bShotOut)
+		{
+			for (const EarthLife::FKerbSpot& Spot : Way.Spots)
+			{
+				if (FMath::Abs(Spot.Along - Trip.Along) < 1.2 && Hold(Spot.Key) > 0.9 && EarthLife::GuidePose(Way, Trip.Along, Hold).bOver)
+				{
+					UE_LOG(LogTemp, Display, TEXT("EarthWalk: trip: beside a car at the kerb, %.1f m to the side of my lane, and out round it, %.0f m along"), Spot.Aside, Trip.Along);
+					Me->ShotSoon(0.02f);
+					break;
+				}
+			}
+		}
+		if (Far < 0.05)
+		{
+			return;
+		}
+		Me->SetAutopilot(FVector2D(-Dz / Far, Dx / Far), Aim.bCreep ? FMath::Min(EarthLife::CreepPace, Far / FMath::Max(Dt, 0.001)) / MineMount->Speed : Base * Go);
+		// The view follows the road: the way the lane runs here, or towards the line while the car is still joining it.
+		if (PC && !Aim.bCreep)
+		{
+			FRotator Look = PC->GetControlRotation();
+			const double Want = Aim.Off > 1.5 ? (std::atan2(Dx, -Dz) * 180.0) / UE_DOUBLE_PI : Aim.Yaw;
+			const double MaxTurn = (2.2 * 180.0 / UE_DOUBLE_PI) * Dt;
+			Look.Yaw += FMath::Clamp(FMath::FindDeltaAngleDegrees(Look.Yaw, Want), -MaxTurn, MaxTurn);
+			PC->SetControlRotation(Look);
+		}
 		return;
 	}
 	// Aim a little way ahead along the path, so corners are rounded and not jerked through.
@@ -2177,37 +2275,50 @@ void UEarthCompany::TaxiFrame(double T)
 		}
 		if (Taxi.Until <= NowMs)
 		{
+			TaxiWays.Remove(Thing);
 			It.RemoveCurrent();
 			continue;
 		}
 		if (TaxisUsed.Contains(Thing) || Taxi.Path.Num() == 0)
 		{
+			TaxiWays.Remove(Thing);
 			continue;
 		}
-		// Its road in metres, for the world as it is now, and how far along it the clock puts it.
-		TArray<FVector2D> Points;
-		TArray<double> UpTo;
-		Points.Reserve(Taxi.Path.Num());
-		for (const FVector2D& Point : Taxi.Path)
+		// On its way it is a guided car (EarthLifeMotion.h): it keeps to its lane, steers out round what stands at
+		// the kerb, and gives way to the other cars like any of them. Its way in metres, for the world as it is now:
+		double FirstX = 0.0, FirstZ = 0.0;
+		GeoToScene(Taxi.Path[0].X, Taxi.Path[0].Y, FirstX, FirstZ);
+		FTaxiWay& Way = TaxiWays.FindOrAdd(Thing);
+		if (!Way.Trip.IsValid() || FMath::Abs(Way.First.X - FirstX) > 0.01 || FMath::Abs(Way.First.Y - FirstZ) > 0.01)
 		{
-			double X = 0.0, Z = 0.0;
-			GeoToScene(Point.X, Point.Y, X, Z);
-			UpTo.Add(Points.Num() ? UpTo.Last() + std::hypot(X - Points.Last().X, Z - Points.Last().Y) : 0.0);
-			Points.Add(FVector2D(X, Z));
+			TArray<FVector2D> Points;
+			Points.Reserve(Taxi.Path.Num());
+			for (const FVector2D& Point : Taxi.Path)
+			{
+				double X = 0.0, Z = 0.0;
+				GeoToScene(Point.X, Point.Y, X, Z);
+				Points.Add(FVector2D(X, Z));
+			}
+			Way.Trip = MakeShared<EarthLife::FTrip>(EarthLife::GuideTrip(Thing, Taxi.bLeft, Points, Taxi.W > 0.0 ? Taxi.W : 0.0));
+			Way.First = FVector2D(FirstX, FirstZ);
+			if (!Way.St.IsValid())
+			{
+				Way.St = MakeShared<EarthLife::FGiveState>();
+			}
 		}
-		const double Total = UpTo.Last();
-		const double Gone = FMath::Min(Total, FMath::Max(0.0, ((NowMs - Taxi.At) / 1000.0) * TaxiPace));
-		int32 I = 1;
-		while (I < Points.Num() - 1 && UpTo[I] < Gone)
-		{
-			++I;
-		}
-		const FVector2D A = Points[FMath::Max(0, I - 1)];
-		const FVector2D B = Points[FMath::Min(I, Points.Num() - 1)];
-		const double Span = Points.Num() > 1 ? UpTo[FMath::Min(I, Points.Num() - 1)] - UpTo[I - 1] : 0.0;
-		const double F = Span > 0.0 ? (Gone - UpTo[I - 1]) / Span : 1.0;
-		const double X = A.X + (B.X - A.X) * F, Z = A.Y + (B.Y - A.Y) * F;
+		AEarthLife* Life = World.IsValid() ? World->GetLife() : nullptr;
+		const EarthLife::FGiveState& Give = *Way.St;
+		// How far along it: as far as the clock has it, less the time it has stood waiting for other cars.
+		const double Total = Way.Trip->Length;
+		const double Gone = FMath::Min(Total, FMath::Max(0.0, ((NowMs - Taxi.At) / 1000.0 - Give.Lag) * TaxiPace));
+		const auto Hold = [Life](uint64 Key) { return Life ? Life->Hold(Key) : 1.0; };
+		const EarthLife::FTripPose Pose = EarthLife::GuidePose(Life ? Life->Spotted(*Way.Trip) : *Way.Trip, Gone, Hold, Give.Tuck, Give.Tight);
+		const double X = Pose.X, Z = Pose.Y;
 		const bool bArrived = Gone >= Total;
+		if (!bArrived && Life)
+		{
+			Life->Guide(Thing, Way.Trip, Way.St, Gone, TaxiPace);
+		}
 		if (bArrived && Taxi.By == Room->GetMyId() && !TaxisTold.Contains(Thing))
 		{
 			TaxisTold.Add(Thing);
@@ -2225,9 +2336,9 @@ void UEarthCompany::TaxiFrame(double T)
 		Mount.X = X;
 		Mount.Y = Y;
 		Mount.Z = Z;
-		Mount.Yaw = A.Equals(B) ? 0.0 : std::atan2(-(B.X - A.X), -(B.Y - A.Y));
+		Mount.Yaw = (-Pose.Yaw * UE_DOUBLE_PI) / 180.0;
 		Mount.Gait = Gone;
-		Mount.bMoving = !bArrived;
+		Mount.bMoving = !bArrived && !(Give.Rate > 0.9);
 		Mount.bOutOfPlace = true;
 		Mounts.Add(Mount);
 	}

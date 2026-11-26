@@ -78,6 +78,18 @@ public:
 	 * or told what to do), and where to draw each of those instead.
 	 */
 	void SetOutOfPlace(const TSet<uint32>& InHidden, const TArray<FEarthThing>& InMounts) { Taken = InHidden; Mounts = InMounts; }
+	/**
+	 * A guided car, told to the traffic every frame it is on its way (traffic.js, `guide`): a taxi coming for its
+	 * fare, or a car or a taxi driving somebody to a place. Trip is its way (EarthLife::GuideTrip), Along how many
+	 * metres down it the car is, Pace how fast it goes when nothing holds it, St its own state, kept by whoever
+	 * moves it; and, when bAt, where it really is (x east, y south, compass heading). After the frame's giving
+	 * way St->Rate says how far it is held back (1: standing) and St->Lag for how long.
+	 */
+	void Guide(uint32 Thing, const TSharedPtr<EarthLife::FTrip>& Trip, const TSharedPtr<EarthLife::FGiveState>& St, double Along, double Pace, bool bAt = false, double AtX = 0.0, double AtY = 0.0, double AtYaw = 0.0);
+	/** Tells a guided car's way what stands beside it, when that has changed since it was last told. */
+	const EarthLife::FTrip& Spotted(const EarthLife::FTrip& Trip) const;
+	/** How much stands at a kerb spot just now, as giving way last had it: for whoever works out a guided car's place. */
+	double Hold(uint64 Key) const;
 	/** Where carriage K of a train is at shared time T, for a passenger on its roof (X, Y, Z and Yaw of Out); false if this game does not have the train. */
 	bool CarriageAt(const AEarthWorld* World, uint32 Id, int32 K, double T, FEarthThing& Out) const;
 	/**
@@ -306,6 +318,38 @@ private:
 	TMap<uint32, FCarState> CarStates;
 	/** What the trips were last told stands at their kerbs: a number made of which cars are about (Sync). */
 	uint64 SpotsSign = 0;
+	/** The guided cars of this frame (Guide), and when each last tooted at somebody in its way. */
+	struct FGuided
+	{
+		TSharedPtr<EarthLife::FTrip> Trip;
+		TSharedPtr<EarthLife::FGiveState> St;
+		double Along = 0.0;
+		double Pace = 0.0;
+		bool bAt = false;
+		double AtX = 0.0;
+		double AtY = 0.0;
+		double AtYaw = 0.0;
+	};
+	TMap<uint32, FGuided> Guides;
+	TMap<uint32, double> GuideTootAt;
+	/** What stands at the kerbs (Sync), what has been left standing besides (DrawTraffic), and a count that goes up when either changes. */
+	TArray<EarthLife::FSpotAt> KerbSpots;
+	TArray<EarthLife::FSpotAt> Standing;
+	TSet<uint64> StandsNow;
+	uint64 StandingSign = 0;
+	int32 SpotsRev = 0;
+	/** How much each trip's car stands at its two ends, as giving way last had it. */
+	TMap<uint64, double> Rests;
+	/** A car somebody drives, or has left: where it was a moment ago (for its speed), and its state for giving way. */
+	struct FLooseCar
+	{
+		double X = 0.0;
+		double Z = 0.0;
+		double At = 0.0;
+		double Speed = 0.0;
+		EarthLife::FGiveState Give;
+	};
+	TMap<uint32, FLooseCar> LooseCars;
 	TMap<uint32, FTrainState> TrainStates;
 
 	TArray<FEarthThing> Nearby;

@@ -47,6 +47,8 @@ struct FEarthOrder
 	TArray<FVector2D> Path; // goto: the way there by road, as latitude and longitude
 	bool bMore = false;   // goto: a long drive, and Path is one leg of it: it ends on the way to the place, not at it
 	bool bOnward = false; // goto: the next leg of the drive already under way
+	bool bLeft = false;   // goto: the country drives on the left (which side of Path the kerb is)
+	double W = 0.0;       // goto: the width of the narrowest road on Path, in metres; 0 when the server does not say
 };
 
 /** A taxi on its way to whoever called it, or waiting for them (docs/PROTOCOL.md, "Taxis"). */
@@ -59,6 +61,8 @@ struct FEarthTaxi
 	TArray<FVector2D> Path; // the road it comes along, as latitude and longitude, ending beside the caller
 	double At = 0.0;    // when it set off, server clock in milliseconds
 	double Until = 0.0; // when it gives up waiting
+	bool bLeft = false; // the country drives on the left (which side of Path the kerb is)
+	double W = 0.0;     // the width of the narrowest road on Path, in metres; 0 when the server does not say
 };
 
 /** A button under an answer of the guide: "take" (my ride carries me), "taxi", "jump" (go there now) or "show" (a Show me place, whose id is Show). */

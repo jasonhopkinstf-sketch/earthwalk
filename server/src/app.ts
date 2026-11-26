@@ -240,6 +240,8 @@ export function createApp(options: AppOptions = {}): App {
    * Where a rider asked to go, and for a car or tractor the way there by road: all of it when it is close, the
    * first leg of it when it is a long drive (`more`). Slow map downloads are not waited for.
    */
+  /** The narrowest a route's roads are, in metres to a decimal place; 0 when it does not say. */
+  const narrowest = (route: Route): number => (route.widths?.length ? Math.round(Math.min(...route.widths) * 10) / 10 : 0);
   const wayTo = async (lat: number, lon: number, place: string, sp: string, at?: { lat: number; lon: number }) => {
     // (`at`: the game asking knows where the place is already, from an answer of the guide.)
     const found = at ? { name: place, lat: at.lat, lon: at.lon } : await findNear(place, lat, lon);
@@ -248,21 +250,22 @@ export function createApp(options: AppOptions = {}): App {
       ? await Promise.race([routeBetween(lat, lon, found.lat, found.lon, true).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 12_000).unref())])
       : null;
     // (Driven on the car's own side of the road, not down the middle of it.)
-    return { name: found.name.split(",").slice(0, 2).join(","), lat: found.lat, lon: found.lon, ...(driven ? { path: laned(driven, drivesLeft(lat, lon)), ...(driven.more ? { more: true } : {}) } : {}) };
+    return { name: found.name.split(",").slice(0, 2).join(","), lat: found.lat, lon: found.lon, ...(driven ? { path: laned(driven, drivesLeft(lat, lon)), ...(drivesLeft(lat, lon) ? { left: true } : {}), ...(narrowest(driven) ? { w: narrowest(driven) } : {}), ...(driven.more ? { more: true } : {}) } : {}) };
   };
   /** A taxi for someone at a position who wants to go to a place: the place, and a road for the taxi to come along from a few streets away. */
   const cab = async (lat: number, lon: number, place: string, at?: { lat: number; lon: number }) => {
     const dest = await wayTo(lat, lon, place, "taxi", at);
     if (!dest) return null;
     let pickup: [number, number][] = [[lat, lon]]; // failing a road to come by, it simply turns up
+    let w = 0;
     const gaveUp = Date.now() + 8000;
     for (const k of [0, 3, 6, 1, 4, 7, 2, 5]) {
       if (Date.now() > gaveUp) break;
       const from = [lat + (260 / 111_320) * Math.cos((k * Math.PI) / 4), lon + (260 / (111_320 * Math.cos((lat * Math.PI) / 180))) * Math.sin((k * Math.PI) / 4)];
       const way = await routeBetween(from[0], from[1], lat, lon).catch(() => null);
-      if (way && way.metres >= 100 && way.metres <= 900) { pickup = laned(way, drivesLeft(lat, lon)); break; }
+      if (way && way.metres >= 100 && way.metres <= 900) { pickup = laned(way, drivesLeft(lat, lon)); w = narrowest(way); break; }
     }
-    return { dest, pickup };
+    return { dest, pickup, left: drivesLeft(lat, lon), w };
   };
   const weather = options.weather !== undefined ? options.weather : process.env.EARTHWALK_WEATHER === "0" ? null : new WeatherService();
   const weatherLimit = options.weatherLimit ?? 40;

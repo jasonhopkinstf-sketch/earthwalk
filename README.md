@@ -409,7 +409,11 @@ every two seconds, with the ground's height and how far the road or rails are fr
 Cars keep out of each other: they steer out round the ones at the kerb and give way to the ones on
 the move (docs/PROTOCOL.md, "Cars and each other"). `-EWCarsLog` writes every car that is out round a
 parked car or waiting for another to the log every two seconds, and `-EWShotAt=<seconds since 1970>`
-takes the test picture at a moment by the clock, for catching one as it passes.
+takes the test picture at a moment by the clock, for catching one as it passes. A taxi on its way, and
+a taxi or a car driving you to a place, do the same (a "guided car"), and the other cars go round or
+wait for a car you drive yourself or have left standing. `-EWTaxi=<place> -EWRide=taxi -EWShotOut`
+calls a taxi, rides it, and takes the test picture the moment it is out round a car at the kerb
+(with a long `-EWShotDelay`); `-EWCarsLog` logs the guided car too.
 `server/public/js/taxi.js`; docs/PROTOCOL.md, "Taxis".
 
 Fifty-four kinds of animal now live in the world (`server/src/life.ts` places them,

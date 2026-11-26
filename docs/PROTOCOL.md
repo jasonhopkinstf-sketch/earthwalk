@@ -374,8 +374,28 @@ for line, and `-EWLifeTest` holds the two against each other):
    its lane for one already out round a parked car; otherwise the one with the larger `id`. Waiting
    means its clock stops (it falls behind its timetable, at most 90 s) and it draws in to its kerb; free
    again, it makes the time up at 1.3 times its pace. A car out round a parked car goes on until it is
-   back in its lane before it waits. Two that have stood for each other 8 to 14 s are let through each
-   other, so nothing stands for ever.
+   back in its lane before it waits. Two that have stood for each other 8 to 14 s are let by: the one
+   that is out round a car at the kerb goes first and for 8 s waits for no car, passing 0.25 m closer to
+   what stands at the kerbs than it would choose, while the one drawn in at its own kerb stays as it is
+   until the other has gone by (it would itself be let go 7 s later). Where the street has the room,
+   that is a squeeze past; where it has not, one goes through the other, so nothing stands for ever.
+
+**Cars that keep no timetable** take part too (`trafficmotion.js`, "a guided car"):
+
+- **A guided car** is a taxi on its way to its fare, or a taxi, a car or a tractor driving somebody to a
+  place (`goto` with a `path`). Its way is the lane the server sent, not the middle of the road, so a
+  client makes a trip of a kind of it (`guideTrip`: one way, measured in metres) and gives it its turn
+  in `giveWay` with the rest: it steers out round what stands at the kerbs, waits for other cars and is
+  waited for, by the same rules. `left` on the message says which side of the path its kerb is, and `w`
+  (the narrowest road on the way, metres) how far it can draw in from its lane to let another by:
+  `w / 2 - 0.95` less the lane's own offset, nothing when `w` is absent. A taxi on its way is where the
+  clock puts it less the time it has waited; a car driving somebody is moved by that player's own client,
+  which steers it for a point of its way just ahead (`guideAim`) and slows it by how far it is held back.
+- **A loose car** is one somebody drives with their own hands, or has left standing (a car got out of, a
+  player's own car where it was called to, a taxi waiting for its fare). No client can make it wait, so
+  the others wait for it: for where it is, and while it moves for where it will be if it keeps straight
+  on. Standing, it is also a kerb spot for every trip and guided car that passes (gone round like a
+  parked car). A car is not stopped for one that somebody drives up behind it.
 
 What a client has worked out is its own: another client, which began watching at another moment, may
 have a car a few metres from where this one has it while the car is waiting. Parked cars and the
@@ -858,7 +878,7 @@ What is to be done comes as `order`:
 | `stay` | the room | It waits at `lat`/`lon`. |
 | `home` | the room | It goes back to its timetable: forget any order for it. Also sent when whoever gave the order leaves, when someone hops on the thing, and when one player has more than six things under orders (the oldest goes home). |
 | `trick`, `noise` | the room | Done once, now, wherever each client has the thing: a jump and a spin with its noise, or the noise alone. Not remembered. |
-| `goto` | the asker alone | Only for a thing the asker is riding (seat 0). `name`, `lat`, `lon` are the place, found near the rider first and then anywhere; `path`, when present, is the way there by road as `[lat, lon]` points about 8 m apart, on the car's own side of the road (cars, taxis and tractors). A place within 2.5 km is given the whole way. A place further off, up to 10 km, is a long drive and comes a leg at a time: `more: true` says `path` ends on the way to the place and not at it, and as the rider comes within 400 m of that end the server sends another `goto` for the same thing, marked `onward: true`, whose `path` carries on from there (with `more` again, until the last). A client that is no longer being driven by that thing (the rider took the wheel) ignores an `onward` order; one that reaches the end of a `more` path with nothing further (no road goes on: water, or a map that is slow to come) waits there a few seconds and does the rest in one jump. The way starts and ends on a proper street when one is within reach, not up a driveway or a car park aisle, which often end against a wall; a taxi waits at that same point of the street. The rider's own client carries them: along `path`, or straight across country on an animal when the place is within 1.5 km, or in one jump (hop off, travel, hop on again). Friends see it through `ride` and the positions already shared. |
+| `goto` | the asker alone | Only for a thing the asker is riding (seat 0). `name`, `lat`, `lon` are the place, found near the rider first and then anywhere; `path`, when present, is the way there by road as `[lat, lon]` points about 8 m apart, on the car's own side of the road (cars, taxis and tractors), with `left: true` where the country drives on the left and `w`, the width in metres of the narrowest road on it (both for steering round cars at the kerb and giving way: "Cars and each other"). A place within 2.5 km is given the whole way. A place further off, up to 10 km, is a long drive and comes a leg at a time: `more: true` says `path` ends on the way to the place and not at it, and as the rider comes within 400 m of that end the server sends another `goto` for the same thing, marked `onward: true`, whose `path` carries on from there (with `more` again, until the last). A client that is no longer being driven by that thing (the rider took the wheel) ignores an `onward` order; one that reaches the end of a `more` path with nothing further (no road goes on: water, or a map that is slow to come) waits there a few seconds and does the rest in one jump. The way starts and ends on a proper street when one is within reach, not up a driveway or a car park aisle, which often end against a wall; a taxi waits at that same point of the street. The rider's own client carries them: along `path`, or straight across country on an animal when the place is within 1.5 km, or in one jump (hop off, travel, hop on again). Friends see it through `ride` and the positions already shared. |
 
 `welcome` carries `orders`: the `follow`, `come` and `stay` orders still in force. Clients draw a thing
 under orders where the order puts it and not where its timetable would (as they do a ridden thing).
@@ -875,7 +895,10 @@ somewhere else.
 
 - `path` is the road it comes along, ending beside where the caller stood. It set off at `at`
   (server clock) and goes at 9 m/s, so every client draws it in the same place: along `path` by the
-  shared clock, then waiting at the end until `until` (five minutes after the call).
+  shared clock, then waiting at the end until `until` (five minutes after the call). On the way it
+  goes round what stands at the kerb and gives way like any car ("Cars and each other"), so a client
+  may have it a little behind the clock. `left: true` (the country drives on the left) and `w` (the
+  narrowest road on `path`, metres) are for that; both may be absent.
 - `taxi` may carry `lat` and `lon` as well as `place`, when the game already knows where the
   place is (from an answer of the guide's): the taxi is then sent there and the name is not looked up.
 - A place by name is looked for within about 4 km of the caller first, and of what is found there

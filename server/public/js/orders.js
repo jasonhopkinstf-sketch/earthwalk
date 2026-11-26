@@ -10,6 +10,7 @@
 //   server found a way, straight across country on an animal, or in one jump when it is far.
 
 import { MOUNTS } from "./riding.js";
+import { alongOf, CREEP_PACE, guideAim, guideTrip } from "./trafficmotion.js";
 import { RIGS } from "./liferigs.js";
 
 /** How fast a thing walks when told to come or follow, by kind; the rest amble. */
@@ -22,6 +23,8 @@ const TRICK_S = 1.7;
 /** Straight across country is for short trips; anything longer is one jump. */
 const CROSS_COUNTRY_M = 1500;
 const ARRIVED_M = 6;
+/** A car driven along a road is there when it has this little of its way left. */
+const DRIVEN_END_M = 1.5;
 
 export class Orders {
   /**
@@ -84,6 +87,7 @@ export class Orders {
       const trip = this.trip;
       if (!trip || trip.thing !== o.thing || !trip.more || !path) return;
       Object.assign(trip, { path, i: nearest(path), more: !!o.more, best: undefined, held: 0 });
+      if (trip.guide) this.driven(trip, o);
       return;
     }
     // A car keeps to roads, so without a way by road it jumps; an animal or a tractor can cut across country.
@@ -91,6 +95,7 @@ export class Orders {
       // Join the way at its nearest point: whoever boards a taxi before it has pulled up is not driven back to where they called it.
       // (`more`: a long drive, of which this is the first leg; the server sends the next as its end comes near.)
       this.trip = { thing: o.thing, sp: o.sp, name: o.name, path: path ?? [target], i: path ? nearest(path) : 0, end: { lat: o.lat, lon: o.lon }, more: !!(path && o.more) };
+      if (path && MOUNTS[o.sp]?.drive) this.driven(this.trip, o);
       this.say(`${path ? "Driving" : "Riding"} to ${o.name}. Steer (WASD) to take over.`);
     } else {
       // Too far to go by road in this lifetime: one jump, and back on at the other end.
@@ -100,6 +105,17 @@ export class Orders {
       this.riding.off();
       p.travelTo(o.lat, o.lon);
     }
+  }
+
+  /**
+   * A drive along a road is a guided car's (trafficmotion.js): it steers out round what stands at the kerb and
+   * gives way to the other cars. Its way is the lane the server sent; `st` is what it keeps of giving way.
+   */
+  driven(trip, o) {
+    const p = this.player;
+    trip.guide = guideTrip(o.thing, !!o.left, trip.path.map((q) => ({ x: q.x, y: q.z })), o.w > 0 ? o.w : 0);
+    trip.along = alongOf(trip.guide, p.position.x, p.position.z).along;
+    trip.st ??= { lag: 0 };
   }
 
   /** Before the player moves each frame: steers them along the way when they are being taken somewhere. */
@@ -126,15 +142,51 @@ export class Orders {
     }
     // Getting no nearer for five seconds (a wall in the way, a part of the world that will not load):
     // do the rest in one jump. Getting nearer means passing a point of the way, or closing on the next.
+    // (Standing to let another car by is not being held up.)
+    const g = trip.guide;
+    const traffic = this.traffic;
+    let here = null;
+    if (g) {
+      // Where along its way the car is: the nearest point of the stretch it was last on, never one behind that.
+      here = alongOf(traffic.spotted(g), p.position.x, p.position.z, trip.along - 5, trip.along + 40);
+      trip.along = Math.max(trip.along, Math.min(g.length, here.along));
+    }
     const ahead = trip.path[trip.i];
-    const short = (trip.path.length - trip.i) * 1000 + Math.hypot(ahead.x - p.position.x, ahead.z - p.position.z);
-    if (trip.best === undefined || short < trip.best - 1.5) { trip.best = short; trip.held = 0; } else trip.held = (trip.held ?? 0) + dt;
+    const short = g ? g.length - trip.along + here.d : (trip.path.length - trip.i) * 1000 + Math.hypot(ahead.x - p.position.x, ahead.z - p.position.z);
+    const waiting = !!g && trip.st.rate > 0.3;
+    if (trip.best === undefined || short < trip.best - 1.5 || waiting) { trip.best = Math.min(short, trip.best ?? short); trip.held = 0; } else trip.held = (trip.held ?? 0) + dt;
     if (trip.held > 5 && trip.end) {
       this.trip = null;
       this.say(`The road gave out. Off to ${trip.name} the quick way!`);
       this.remount = trip.sp === "taxi" ? null : { thing: trip.thing, sp: trip.sp };
       this.riding.off();
       p.travelTo(trip.end.lat, trip.end.lon);
+      return;
+    }
+    if (g) {
+      const left = g.length - trip.along;
+      // (The end of a leg of a long drive, and the next has not come: it waits here, and after five seconds goes the quick way.)
+      if (trip.more && left < DRIVEN_END_M) return;
+      if (left < DRIVEN_END_M) {
+        this.trip = null;
+        this.say(`Here we are: ${trip.name}.`);
+        return;
+      }
+      // It steers for a point of its way a little ahead: its lane, or out round a car at the kerb.
+      const base = left < 20 && !trip.more ? 0.4 : 0.8;
+      // Held back for another car it slows and stands (`rate` goes to 1), and sets off again when the way is clear.
+      // Standing, it draws in to its kerb where there is room, to let the other by.
+      const go = Math.max(0, Math.min(1, 1 - (trip.st.rate ?? 0)));
+      const aim = guideAim(g, trip.along, p.position.x, p.position.z, mine.mount.speed * base * dt, traffic.hold, trip.st.tuck ?? 0, go, trip.st.tight ?? 0);
+      const dx = aim.x - p.position.x, dz = aim.y - p.position.z;
+      const far = Math.hypot(dx, dz);
+      traffic.guide(trip.thing, { trip: g, along: trip.along, pace: mine.mount.speed * base, st: trip.st, at: { x: p.position.x, y: p.position.z, yaw: (p.yaw * 180) / Math.PI } });
+      if (far < 0.05) return;
+      p.autopilot = { dx: dx / far, dz: dz / far, pace: aim.creep ? Math.min(CREEP_PACE, far / Math.max(dt, 0.001)) / mine.mount.speed : base * go };
+      // The view follows the road: the way the lane runs here, or towards the line while the car is still joining it.
+      const want = aim.off > 1.5 ? Math.atan2(dx, -dz) : (aim.yaw * Math.PI) / 180;
+      const turn = ((want - p.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      if (!aim.creep) p.yaw += Math.max(-2.2 * dt, Math.min(2.2 * dt, turn));
       return;
     }
     // Aim a little way ahead along the path, so corners are rounded and not jerked through.

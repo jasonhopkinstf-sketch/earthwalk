@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const js = (name) => import(pathToFileURL(join(here, "../../server/public/js", name)).href);
 const { hash32, creatureAt, callTime, memberId, SPECIES, CALL_SLOT } = await js("lifemotion.js");
-const { prepare, tripPose, trainPose, pointAt, headingAt, setSpots, restPose, giveWay } = await js("trafficmotion.js");
+const { prepare, tripPose, trainPose, pointAt, headingAt, setSpots, moreSpots, restPose, giveWay, guideTrip, guidePose, guideAim } = await js("trafficmotion.js");
 
 const T0 = 1795262400; // late 2026, in seconds
 const times = [];
@@ -173,9 +173,66 @@ for (let i = 1; i <= give.steps; i++) {
   for (const c of giving) { if (c.st.byCar) give.waited++; give.behind = Math.max(give.behind, c.st.lag); }
   if (i % give.every === 0) giving.forEach((c, n) => give.rows.push({ step: i, car: n, x: c.pose.x, y: c.pose.y, yaw: c.pose.yaw, lag: c.st.lag, tuck: c.st.tuck, blocked: !!c.st.blocked }));
 }
-const kerb = { trips: kerbTrips, parked: kerbParked, rests: kerbRests, spots: kerbReady.map((trip) => trip.spots.map((s) => ({ along: s.along, aside: s.aside }))), poses: kerbPoses, give };
+
+// ---- a guided car on the same street (a taxi on its way, or a car driving somebody): its lane a metre and a half
+// to the right of the middle, a point every four metres; and a car somebody has left standing in the other lane.
+const lanePts = [];
+{
+  const mid = [];
+  for (let i = 0; i <= 60; i++) mid.push(pointAt(kerbReady[0], Math.min(kerbReady[0].length, i * 4 + 0.37)));
+  for (let i = 0; i < mid.length; i++) {
+    const a = mid[Math.max(0, i - 1)], b = mid[Math.min(mid.length - 1, i + 1)];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    lanePts.push({ x: mid[i][0] - ((b[1] - a[1]) / len) * 1.5, y: mid[i][1] + ((b[0] - a[0]) / len) * 1.5 });
+  }
+}
+const guided = { id: 5005, w: 6, pts: lanePts, poses: [], aims: [] };
+const way = setSpots(guideTrip(guided.id, false, lanePts, guided.w), kerbSpots);
+guided.spots = way.spots.map((s) => ({ along: s.along, aside: s.aside }));
+for (let along = -2; along < way.length + 5; along += 3.7) {
+  const all = guidePose(way, along);
+  const some = guidePose(way, along, kerbHold, 0.4, 0.5);
+  guided.poses.push({ along, x: all.x, y: all.y, yaw: all.yaw, over: all.over, moving: all.moving, sx: some.x, sy: some.y, syaw: some.yaw, sover: some.over });
+}
+for (let along = 3; along < way.length; along += 11.3) {
+  const on = guidePose(way, along);
+  // From a little off the line, and from well off it; free, and held back.
+  for (const [off, go] of [[0.05, 1], [0.8, 1], [4, 1], [0.6, 0.1]]) {
+    const aim = guideAim(way, along, on.x + off * 0.6, on.y - off * 0.8, 0.17, kerbHold, 0.2, go, 0.3);
+    guided.aims.push({ along, x: on.x + off * 0.6, y: on.y - off * 0.8, go, ax: aim.x, ay: aim.y, ayaw: aim.yaw, off: aim.off, creep: aim.creep });
+  }
+}
+// Seven minutes more of giving way: the four cars again, the guided car going down the street over and over by the
+// clock (less what it has waited), and the standing car, which they all go round or wait for.
+const stoodAt = guidePose(guideTrip(1, false, lanePts.slice().reverse().map((p, i, all) => {
+  // (The other lane: three metres across the street from this one, driven the other way.)
+  const a = all[Math.max(0, i - 1)], b = all[Math.min(all.length - 1, i + 1)];
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  return { x: p.x - ((b.y - a.y) / len) * 3, y: p.y + ((b.x - a.x) / len) * 3 };
+})), 97.3);
+guided.stood = { id: 6006, x: stoodAt.x, y: stoodAt.y, yaw: stoodAt.yaw };
+const stoodSpot = [{ x: guided.stood.x, y: guided.stood.y, key: `m${guided.stood.id}` }];
+const street2 = kerbTrips.map((trip) => prepare(trip));
+for (const trip of street2) moreSpots(setSpots(trip, kerbSpots.filter((s) => s.key !== `a${trip.id}` && s.key !== `b${trip.id}`)), stoodSpot);
+moreSpots(way, stoodSpot);
+const giving2 = street2.map((trip) => ({ trip, st: { lag: 0 } }));
+const guideSt = { lag: 0 };
+const looseSt = { lag: 0 };
+const give2 = { t0: T0 + 3, dt: 0.1, steps: 4200, every: 150, pace: 9, rows: [], waited: 0, behind: 0 };
+for (let i = 1; i <= give2.steps; i++) {
+  const along = (((i * give2.dt - guideSt.lag) * give2.pace) % way.length + way.length) % way.length;
+  const car = { trip: way, st: guideSt, guide: { along, pace: give2.pace } };
+  const loose = { trip: { id: guided.stood.id }, st: looseSt, loose: { x: guided.stood.x, y: guided.stood.y, yaw: guided.stood.yaw, speed: 0 } };
+  const all = [...giving2, car, loose];
+  giveWay(all, give2.t0 + i * give2.dt, give2.dt, { gone: (key) => key[0] === "p" && Number(key.slice(1)) === 15 });
+  if (guideSt.byCar) give2.waited++;
+  give2.behind = Math.max(give2.behind, guideSt.lag);
+  if (i % give2.every === 0) [...giving2, car].forEach((c, n) => give2.rows.push({ step: i, car: n, x: c.pose.x, y: c.pose.y, yaw: c.pose.yaw, lag: c.st.lag, tuck: c.st.tuck, tight: c.st.tight, blocked: !!c.st.blocked }));
+}
+guided.give = give2;
+const kerb = { trips: kerbTrips, parked: kerbParked, rests: kerbRests, spots: kerbReady.map((trip) => trip.spots.map((s) => ({ along: s.along, aside: s.aside }))), poses: kerbPoses, give, guided };
 
 const file = process.argv[2];
 if (!file) throw new Error("usage: node life-vectors.mjs <out.json>");
 writeFileSync(file, JSON.stringify({ hashes, creatures, calls, trips, trains, tripPoses, trainPoses, kerb }));
-console.log(`wrote ${file}: ${hashes.length} hashes, ${creatures.length} creatures, ${calls.length} calls, ${tripPoses.length} car poses, ${trainPoses.length} train poses, ${kerbPoses.length} poses beside parked cars, ${give.rows.length} of giving way (cars waited ${give.waited} tenths of a second for each other, ${give.behind.toFixed(1)} s behind at most)`);
+console.log(`wrote ${file}: ${hashes.length} hashes, ${creatures.length} creatures, ${calls.length} calls, ${tripPoses.length} car poses, ${trainPoses.length} train poses, ${kerbPoses.length} poses beside parked cars, ${give.rows.length} of giving way (cars waited ${give.waited} tenths of a second for each other, ${give.behind.toFixed(1)} s behind at most); a guided car: ${guided.poses.length} poses, ${guided.aims.length} aims, ${give2.rows.length} of giving way (it waited ${give2.waited} tenths of a second, ${give2.behind.toFixed(1)} s behind at most)`);

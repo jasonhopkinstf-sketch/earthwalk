@@ -73,6 +73,8 @@ namespace EarthLife
 	inline uint64 ParkedKey(uint32 Id) { return (uint64(1) << 32) | Id; }
 	/** Where a trip's own car waits: at the start of its trip, or (bFar) at the far end. */
 	inline uint64 RestKey(uint32 TripId, bool bFar) { return (uint64(bFar ? 3 : 2) << 32) | TripId; }
+	/** A car somebody has left standing, or a taxi waiting for its fare. */
+	inline uint64 StandingKey(uint32 Thing) { return (uint64(4) << 32) | Thing; }
 
 	/** A car's trip or a train's run, ready to replay. Path is x, y, seconds, three numbers a point. */
 	struct FTrip
@@ -99,6 +101,17 @@ namespace EarthLife
 		 * trip itself, and told to it again whenever the cars about change: so it may be set on a trip held const.
 		 */
 		mutable TArray<FKerbSpot> Spots;
+		/** The two lists Spots is made of: what stands at the kerbs for good (SetSpots), and what has been left there for the time being (MoreSpots). */
+		mutable TArray<FKerbSpot> Base;
+		mutable TArray<FKerbSpot> More;
+		/** Which telling of the spots this trip last had (for whoever keeps count; -1: none yet). */
+		mutable int32 SpotsRev = -1;
+		/**
+		 * A guided car's way (GuideTrip): Path is the car's own lane, not the middle of the road, and is measured in
+		 * metres where a trip's is in seconds. Room: how far it can draw in to its kerb from that lane.
+		 */
+		bool bLaned = false;
+		double Room = 0.0;
 	};
 	void Prepare(FTrip& Trip);
 
@@ -121,6 +134,7 @@ namespace EarthLife
 		double Lift = 0.0; // metres above the terrain: on a bridge, or on the ramp up to one
 		double Rolled = 0.0; // metres driven since it last set off: what its wheels have turned through
 		bool bOut = false; // it has steered out of its lane round a car at the kerb
+		bool bOver = false; // it is further towards the middle of the road than its lane, moving or not
 	};
 	/** Where a car is at shared time T. Every car the trip knows of at its kerbs (SetSpots) counts as standing there. */
 	FTripPose TripPose(const FTrip& Trip, double T);
@@ -131,6 +145,8 @@ namespace EarthLife
 	constexpr double CarWide = 1.85;
 	/** The air a moving car leaves between itself and a car at the kerb. */
 	constexpr double KerbGap = 0.4;
+	/** And how much of that it gives up to squeeze by a car that stands drawn in for it (Tight, the way out of a jam). */
+	constexpr double KerbSqueeze = 0.25;
 	/** Two cars whose middles are this near along the road are side by side; a car steers out round one over SwerveM more. */
 	constexpr double AbeamM = CarLong + 0.2;
 	constexpr double SwerveM = 10.0;
@@ -146,7 +162,8 @@ namespace EarthLife
 		double D = TNumericLimits<double>::Max();
 	};
 	/** Where a point is against a trip's path: how far along the middle of the road, how far to the side of it, and how far off. */
-	FAlong AlongOf(const FTrip& Trip, double X, double Y);
+	/** (From, To: only the stretch of the path between so many metres along it, for a way that comes back past itself.) */
+	FAlong AlongOf(const FTrip& Trip, double X, double Y, double From = -TNumericLimits<double>::Max(), double To = TNumericLimits<double>::Max());
 	/** A car at rest, in the trip's own metres, and whose spot it is. */
 	struct FSpotAt
 	{
@@ -156,12 +173,44 @@ namespace EarthLife
 	};
 	/** Tells a trip what stands at the kerbs of its road (its own two resting places are left out). */
 	void SetSpots(const FTrip& Trip, const TArray<FSpotAt>& Spots);
+	/** And what else stands beside it for the time being: the cars people have left standing, and a taxi waiting for its fare. */
+	void MoreSpots(const FTrip& Trip, const TArray<FSpotAt>& Spots);
 	/**
 	 * Where a car is at shared time T, when what stands at each of its kerb spots is asked for: Hold says how
 	 * much a spot counts just now (1 a car at rest there, 0 nothing). Tuck (0 to 1) draws the car in to its own
-	 * kerb as far as there is room: a car standing to let another by.
+	 * kerb as far as there is room: a car standing to let another by. Tight (0 to 1) has it pass closer to what
+	 * stands at the kerbs: a car squeezing by one that stands drawn in for it.
 	 */
-	FTripPose TripPose(const FTrip& Trip, double T, TFunctionRef<double(uint64 Key)> Hold, double Tuck = 0.0);
+	FTripPose TripPose(const FTrip& Trip, double T, TFunctionRef<double(uint64 Key)> Hold, double Tuck = 0.0, double Tight = 0.0);
+
+	// ---- a guided car (trafficmotion.js, under that heading): a taxi on its way to its fare, and a taxi or a car
+	// driving somebody to a place. It has no timetable, but it steers round what stands at the kerbs and gives way.
+	/**
+	 * The way of a guided car, ready for GuidePose and GiveWay. Pts are the points of its lane, x east and y south;
+	 * W, when the server says, the width of the narrowest road on the way.
+	 */
+	FTrip GuideTrip(uint32 Id, bool bLeft, const TArray<FVector2D>& Pts, double W = 0.0);
+	/** Where a guided car is, Along metres down its way: on its lane, or out round what stands beside it. Standing, at the end. */
+	FTripPose GuidePose(const FTrip& Trip, double Along, TFunctionRef<double(uint64 Key)> Hold, double Tuck = 0.0, double Tight = 0.0);
+	/** A guided car that somebody's game moves steers for a point of its way this far ahead at the most, and nearer the nearer it is to the line. */
+	constexpr double AimMostM = 7.0;
+	constexpr double AimLeastM = 0.3;
+	/** Held back this far (Go below it) it only draws in to its kerb, at this pace (metres a second). */
+	constexpr double CreepBelow = 0.15;
+	constexpr double CreepPace = 1.0;
+	struct FGuideAim
+	{
+		double X = 0.0;
+		double Y = 0.0;
+		double Yaw = 0.0;  // the way the line runs there
+		double Off = 0.0;  // how far from its line the car is now
+		bool bCreep = false;
+	};
+	/**
+	 * Where a guided car steers for, when it is moved a step at a time by whoever drives it: guideAim of
+	 * trafficmotion.js. Step: how far it goes in a moment. Go: 1 free, 0 held back for another car.
+	 */
+	FGuideAim GuideAim(const FTrip& Trip, double Along, double X, double Y, double Step, TFunctionRef<double(uint64 Key)> Hold, double Tuck = 0.0, double Go = 1.0, double Tight = 0.0);
 	/** Where a trip's car stands while it waits: at the start of its trip, or (bFar) at the far end. */
 	FTripPose RestPose(const FTrip& Trip, bool bFar);
 
@@ -179,8 +228,14 @@ namespace EarthLife
 	/** How far ahead a car looks, in seconds of its own timetable: seven near, then seven far (for a car coming the other way through a narrow stretch). */
 	constexpr int32 NumNear = 7;
 	constexpr int32 NumLooks = 14;
-	/** Two cars that have waited for each other this long are let through each other, so nothing stands for ever. */
+	/**
+	 * Two cars that have waited for each other this long are let through each other, so nothing stands for ever.
+	 * The one that is out round a car at the kerb goes first, and for GhostS it waits for no car; the one drawn in
+	 * at its own kerb stays there KerbStuckS longer, so that where there is just room the first squeezes by it.
+	 */
 	constexpr double StuckS = 8.0;
+	constexpr double KerbStuckS = 7.0;
+	constexpr double GhostS = 8.0;
 	/** The longest a car falls behind its timetable before it stops waiting for anything. */
 	constexpr double LagMostS = 90.0;
 	/** What a car keeps from one moment to the next of giving way. */
@@ -189,15 +244,36 @@ namespace EarthLife
 		double Lag = 0.0;   // seconds behind its timetable
 		double Rate = 0.0;  // how fast it is falling behind: 1 standing still
 		double Tuck = 0.0;  // drawn in to its kerb, to let another by
+		double Tight = 0.0; // passing closer than it would choose to what stands at the kerbs: let out of a jam
 		double Stuck = 0.0;
 		double Ghost = 0.0; // until this time it waits for no car: the way out of a jam
 		bool bBlocked = false;
 		bool bByCar = false;
 	};
+	/**
+	 * A car taking part in giving way. One on its timetable has its Trip and its St. A guided car (bGuide) has the
+	 * Trip of its way (GuideTrip), how far Along it is, the Pace it goes at when nothing holds it and, when it is
+	 * not quite where its way has it, where it really is (bAt, AtX, AtY, AtYaw). A loose car (bLoose) is one
+	 * somebody drives with their own hands, or has left standing: it has no Trip, only where it is and how fast it
+	 * goes; nobody here can make it wait, so the others wait for it. Id says which car it is, for any of them.
+	 */
 	struct FGivingCar
 	{
 		const FTrip* Trip = nullptr;
 		FGiveState* St = nullptr;
+		uint32 Id = 0;
+		bool bGuide = false;
+		double Along = 0.0;
+		double GuidePace = 0.0;
+		bool bAt = false;
+		double AtX = 0.0;
+		double AtY = 0.0;
+		double AtYaw = 0.0;
+		bool bLoose = false;
+		double LooseX = 0.0;
+		double LooseY = 0.0;
+		double LooseYaw = 0.0;
+		double LooseSpeed = 0.0;
 		FTripPose Pose;
 		FCarBox Box;
 		FCarBox Ahead[NumLooks];
@@ -209,10 +285,12 @@ namespace EarthLife
 	};
 	/**
 	 * One moment of giving way, for the cars a game has (giveWay of trafficmotion.js). Afterwards each has its
-	 * Pose: where it is now, lag and all. Gone: whether a parked car's spot is empty just now. Also: whether
-	 * something else is in a car's way (a player), which holds it back the same.
+	 * Pose: where it is now, lag and all. Gone: whether a parked or a standing car's spot is empty just now (by its
+	 * ParkedKey or StandingKey). Also: whether something else is in a car's way (a player), which holds it back the
+	 * same. OutRests, when given, is filled with how much each trip's car stands at its two ends just now (by
+	 * RestKey): with Gone, that is what Hold answers for a pose worked out afterwards.
 	 */
-	void GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunctionRef<bool(uint32 ParkedId)> Gone, TFunctionRef<bool(const FGivingCar& Car)> Also);
+	void GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunctionRef<bool(uint64 Key)> Gone, TFunctionRef<bool(const FGivingCar& Car)> Also, TMap<uint64, double>* OutRests = nullptr);
 
 	struct FTrainPose
 	{

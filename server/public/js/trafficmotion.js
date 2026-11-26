@@ -20,6 +20,8 @@ export const CAR_LONG = 4.3;
 export const CAR_WIDE = 1.85;
 /** The air a moving car leaves between itself and a car at the kerb. */
 export const KERB_GAP = 0.4;
+/** And how much of that it gives up to squeeze by a car that stands drawn in for it (`tight`, the way out of a jam). */
+export const KERB_SQUEEZE = 0.25;
 /** Two cars whose middles are this near along the road are side by side; a car steers out round one over SWERVE_M more. */
 export const ABEAM_M = CAR_LONG + 0.2;
 export const SWERVE_M = 10;
@@ -192,10 +194,12 @@ export function joinOf(train, far, others) {
  * Where a point is against a trip's path: how many metres along the middle of the road the nearest point of it
  * is, how far to the side the point is of that (`aside`: positive to the right of the way out), and how far off.
  */
-export function alongOf(trip, x, y) {
+export function alongOf(trip, x, y, from = -Infinity, to = Infinity) {
   const p = trip.path;
   let best = { along: 0, aside: 0, d: Infinity };
   for (let i = 0; i + 1 < trip.n; i++) {
+    // (`from`, `to`: only the stretch of the path between so many metres along it, for a way that comes back past itself.)
+    if (trip.dist[i + 1] < from || trip.dist[i] > to) continue;
     const ax = p[i * 3], ay = p[i * 3 + 1];
     const dx = p[i * 3 + 3] - ax, dy = p[i * 3 + 4] - ay;
     const len = trip.dist[i + 1] - trip.dist[i];
@@ -213,16 +217,32 @@ export function alongOf(trip, x, y) {
  * car out round them. `key` says whose spot it is, for asking each moment whether anything stands there.
  */
 export function setSpots(trip, spots) {
+  trip.base = besideOf(trip, spots);
+  trip.spots = trip.more && trip.more.length > 0 ? trip.base.concat(trip.more) : trip.base;
+  return trip;
+}
+
+/**
+ * And what else stands beside it for the time being, over and above setSpots: the cars people have left
+ * standing, and a taxi waiting for its fare. These come and go, so they are told apart from the rest.
+ */
+export function moreSpots(trip, spots) {
+  trip.more = besideOf(trip, spots);
+  trip.spots = trip.more.length > 0 ? (trip.base ?? []).concat(trip.more) : trip.base ?? [];
+  return trip;
+}
+
+function besideOf(trip, spots) {
   const kept = [];
   for (const s of spots) {
     if (Math.abs(s.x - trip.path[0]) > trip.length + 20 || Math.abs(s.y - trip.path[1]) > trip.length + 20) continue;
     const at = alongOf(trip, s.x, s.y);
-    // Beside the road, not past an end of it, and not in the middle of it either.
-    if (Math.abs(at.aside) < 0.6 || Math.abs(at.aside) > 7 || at.d > Math.abs(at.aside) + 0.5) continue;
+    // Beside the road, not past an end of it, and not in the middle of it either. (A guided car's path is its
+    // lane, not the middle of the road: a car standing right on that is one to go round like any other.)
+    if ((!trip.laned && Math.abs(at.aside) < 0.6) || Math.abs(at.aside) > 7 || at.d > Math.abs(at.aside) + 0.5) continue;
     kept.push({ along: at.along, aside: at.aside, key: s.key });
   }
-  trip.spots = kept;
-  return trip;
+  return kept;
 }
 
 const phaseOf = (trip) => (hash32(trip.id, SALT_TRIP) / 4294967296) * trip.period;
@@ -241,16 +261,22 @@ export function restPose(trip, far) {
  *   ground the road is there (on a bridge). `yaw` is the compass heading
  *   of the way it is going. `leg`: 0 waiting at the start, 1 driving out, 2 waiting at the far end,
  *   3 driving back. `inLane` is false while it is pulling out from a kerb or in to one. `out` is true
- *   while it has steered out of its lane round a car at the kerb. `tuck` (0 to 1) draws it in to its own kerb,
+ *   while it has steered out of its lane round a car at the kerb (`over`: it is that far over, moving or not). `tight` (0 to 1) has it pass closer to what stands at the kerbs. `tuck` (0 to 1) draws it in to its own kerb,
  *   as far as there is room: a car standing to let another by.
  */
-export function tripPose(trip, t, hold = null, tuck = 0) {
+export function tripPose(trip, t, hold = null, tuck = 0, tight = 0) {
   const tau = (((t + (hash32(trip.id, SALT_TRIP) / 4294967296) * trip.period) % trip.period) + trip.period) % trip.period;
   let leg = 0;
   let at = 0; // seconds along the path
   if (tau >= trip.da + trip.time + trip.db) { leg = 3; at = trip.time - (tau - trip.da - trip.time - trip.db); }
   else if (tau >= trip.da + trip.time) { leg = 2; at = trip.time; }
   else if (tau >= trip.da) { leg = 1; at = tau - trip.da; }
+  return poseOf(trip, leg, at, hold, tuck, tight);
+}
+
+/** Where a trip's car is on leg `leg` of its trip, `at` seconds along its path. */
+function poseOf(trip, leg, at, hold, tuck, tight) {
+  const air = KERB_GAP - KERB_SQUEEZE * tight; // what it leaves between itself and a car at the kerb
   const back = leg === 0 || leg === 3; // facing back towards the start
 
   // The stretch of path the car is on.
@@ -275,8 +301,10 @@ export function tripPose(trip, t, hold = null, tuck = 0) {
   // How far over from the middle of the road: it sets off from the far kerb (it was facing the other
   // way), settles into its lane, and pulls in to the kerb on its own side at the end.
   const driven = back ? trip.length - along : along;
-  const kerb = Math.max(0.6, trip.w / 2 - KERB_IN);
-  const lane = Math.min(trip.w / 4, kerb);
+  // (A guided car's path is its lane already: it keeps to the path itself, from one end to the other, and its
+  // kerb is as far beyond that as the road has room.)
+  const kerb = trip.laned ? trip.room : Math.max(0.6, trip.w / 2 - KERB_IN);
+  const lane = trip.laned ? 0 : Math.min(trip.w / 4, kerb);
   const hand = trip.left ? -1 : 1;
   const g0 = smooth(Math.min(1, driven / EASE_M));
   const g1 = smooth(Math.min(1, (trip.length - driven) / EASE_M));
@@ -288,12 +316,12 @@ export function tripPose(trip, t, hold = null, tuck = 0) {
     const d = Math.min(trip.length, Math.max(0, dr));
     const e0 = smooth(Math.min(1, d / EASE_M));
     const e1 = smooth(Math.min(1, (trip.length - d) / EASE_M));
-    const eased = (lane * e0 - kerb * (1 - e0)) * e1 + kerb * (1 - e1);
+    const eased = trip.laned ? 0 : (lane * e0 - kerb * (1 - e0)) * e1 + kerb * (1 - e1);
     const own = tuck > 0 ? eased + (kerb - eased) * tuck * e0 : eased;
     if (!spots) return own;
     // Cars at the kerb: it keeps clear of each one it is beside, steering out before it and back in after.
     const at = back ? trip.length - d : d;
-    const free = smooth(Math.min(1, Math.min(d, trip.length - d) / END_FREE_M));
+    const free = trip.laned ? 1 : smooth(Math.min(1, Math.min(d, trip.length - d) / END_FREE_M));
     let most = Infinity; // the furthest towards its own kerb it may be
     let least = -Infinity; // and the furthest towards the other
     for (const s of spots) {
@@ -303,9 +331,14 @@ export function tripPose(trip, t, hold = null, tuck = 0) {
       if (!(counts > 0)) continue;
       const weight = (gap <= ABEAM_M ? 1 : 1 - smooth((gap - ABEAM_M) / SWERVE_M)) * Math.min(1, counts) * free;
       // (It moves over from where it would have been, no further than it must: so it steers gently.)
-      const clear = Math.abs(s.aside) - CAR_WIDE - KERB_GAP;
-      if ((s.aside > 0 ? 1 : -1) === mine) { if (clear < own) most = Math.min(most, own + (clear - own) * weight); }
-      else if (-clear > own) least = Math.max(least, own + (-clear - own) * weight);
+      const k = s.aside * mine; // how far towards the car's own kerb it stands
+      if (k > (trip.laned ? -0.6 : 0)) {
+        const clear = k - CAR_WIDE - air;
+        if (clear < own) most = Math.min(most, own + (clear - own) * weight);
+      } else {
+        const clear = -k - CAR_WIDE - air;
+        if (-clear > own) least = Math.max(least, own + (-clear - own) * weight);
+      }
     }
     // (Cars at both kerbs with too little room between them: down the middle of what room there is.)
     return most < least ? (most + least) / 2 : Math.min(most, Math.max(least, own));
@@ -324,8 +357,64 @@ export function tripPose(trip, t, hold = null, tuck = 0) {
     moving, leg, pace: moving && span > 0 ? run / span : 0, inLane: moving && g0 === 1 && g1 === 1,
     lift: trip.lift ? trip.lift[lo] + (trip.lift[hi] - trip.lift[lo]) * f : 0,
     rolled: driven, // metres since it last set off: what its wheels have turned through
+    over: lane - own > 0.3, // it is further towards the middle of the road than its lane: round something at its kerb
     out: moving && g0 === 1 && g1 === 1 && lane - own > 0.3 && !(tuck > 0),
   };
+}
+
+// ---------------------------------------------------------------- a guided car
+//
+// A taxi on its way to its fare, and a taxi or a car driving somebody to a place, follow a way the server
+// found for that one drive: the car's own lane along it, not the middle of the road (docs/PROTOCOL.md,
+// "Taxis" and "Doing as asked"). Such a car has no timetable, but it steers round what stands at the kerbs
+// and gives way like any other, so it is made a trip of a kind: one way, and measured in metres, not seconds.
+
+/**
+ * The way of a guided car, ready for guidePose and giveWay. `pts` are the points of its lane, each { x, y } in
+ * the same metres as everything else; `left`: the country drives on the left. `w`, when the server says, is the
+ * width of the narrowest road on the way: from it comes how far the car can draw in to its kerb from its lane,
+ * to let another by (the lane is where route.ts of the server puts it: a quarter of the road over).
+ */
+export function guideTrip(id, left, pts, w = 0) {
+  const path = [];
+  let d = 0;
+  for (let i = 0; i < pts.length; i++) {
+    if (i > 0) d += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    path.push(pts[i].x, pts[i].y, d);
+  }
+  const room = w > 0 ? Math.max(0, w / 2 - KERB_IN - Math.max(0, Math.min(w / 4, w / 2 - KERB_IN, 2.4))) : 0;
+  return prepare({ id, w, left, da: 0, db: 0, laned: true, room, path });
+}
+
+/**
+ * Where a guided car is, `along` metres down its way: on its lane, or out round what stands beside it. Standing,
+ * at the end. `tuck` (0 to 1) draws it in to its kerb, as far as there is room: a car standing to let another by.
+ */
+export function guidePose(trip, along, hold = null, tuck = 0, tight = 0) {
+  return poseOf(trip, along >= trip.length ? 2 : 1, Math.min(trip.time, Math.max(0, along)), hold, tuck, tight);
+}
+
+/** A guided car that somebody's game moves steers for a point of its way this far ahead at the most, and nearer the nearer it is to the line. */
+export const AIM_MOST_M = 7;
+export const AIM_LEAST_M = 0.3;
+
+/**
+ * Where a guided car steers for, when it is moved a step at a time by whoever drives it (and so may be off its
+ * way: just setting off, or pushed aside by a wall): a point of its way a little ahead of it. Well off the line
+ * that is some way ahead, so it joins the line gently; on the line it is where the next step takes it, so the
+ * car keeps to its line exactly, round a car at the kerb as anywhere. `along`: how far down its way it has got; `x`, `y`: where it is; `step`: how far it goes in a moment.
+ * `go` (1 free, 0 held back for another car): standing, it has only to draw in to its kerb, and so it makes for
+ * the point of its line beside it, slowly (`creep`: a metre a second is plenty).
+ * @returns {{ x: number, y: number, yaw: number, off: number, creep: boolean }}  `yaw`: the way the line runs there. `off`: how far from the line the car is now.
+ */
+export const CREEP_BELOW = 0.15;
+export const CREEP_PACE = 1;
+export function guideAim(trip, along, x, y, step, hold = null, tuck = 0, go = 1, tight = 0) {
+  const on = guidePose(trip, along, hold, tuck, tight);
+  const off = Math.hypot(x - on.x, y - on.y);
+  if (go < CREEP_BELOW) return { x: on.x, y: on.y, yaw: on.yaw, off, creep: true };
+  const aim = guidePose(trip, Math.min(trip.length, along + Math.min(AIM_MOST_M, Math.max(AIM_LEAST_M, step, off * 2))), hold, tuck, tight);
+  return { x: aim.x, y: aim.y, yaw: aim.yaw, off, creep: false };
 }
 
 // ---------------------------------------------------------------- giving way
@@ -343,8 +432,14 @@ export const AHEAD_S = [0.6, 1.2, 1.8, 2.4, 3.0, 3.6, 4.2];
  */
 export const FAR_S = [5.4, 6.6, 7.8, 9.0, 10.2, 11.4, 12.6];
 const LOOKS = [...AHEAD_S, ...FAR_S];
-/** Two cars that have waited for each other this long are let through each other, so nothing stands for ever. */
+/**
+ * Two cars that have waited for each other this long are let through each other, so nothing stands for ever.
+ * The one that is out round a car at the kerb goes first, and for GHOST_S it waits for no car; the one drawn in
+ * at its own kerb stays there KERB_STUCK_S longer, so that where there is just room the first squeezes by it.
+ */
 export const STUCK_S = 8;
+export const KERB_STUCK_S = 7;
+export const GHOST_S = 8;
 /** The longest a car falls behind its timetable before it stops waiting for anything. */
 export const LAG_MOST_S = 90;
 
@@ -384,12 +479,21 @@ function restsAt(trip, pose) {
  * One moment of giving way, for the cars a game has. Each of `cars` is { trip, st }: `st` is the car's own
  * and is kept from one moment to the next ({ lag: 0 } to begin with). Afterwards each has its `pose`: where
  * it is now, lag and all.
+ *
+ * Two other kinds of car take part beside those on their timetables:
+ * - a guided car, { trip, st, guide: { along, pace, at? } }: `trip` from guideTrip, `along` how many metres down
+ *   its way it is, `pace` how fast it goes when nothing holds it (metres a second), and `at`, { x, y, yaw },
+ *   where it really is when that is not quite where its way has it. It waits as the others do: its `st.lag` and
+ *   `st.rate` say so, and whoever moves it holds it back by them.
+ * - a loose car, { trip: { id }, st, loose: { x, y, yaw, speed } }: one somebody drives with their own hands, or
+ *   has left standing. Nobody here can make it wait, so the others wait for it.
  * @param {{ trip: object, st: object, pose?: object }[]} cars
  * @param {number} t   the shared clock
  * @param {number} dt  seconds since the last moment
  * @param {{ gone?: (key: string) => boolean, also?: (car: object) => boolean }} [how]
  *   `gone`: whether a parked car's spot is empty just now (somebody drove it off). `also`: whether something
  *   else is in a car's way (a player), which holds it back the same.
+ * @returns {{ hold: (key: string) => number }}  `hold`: how much stands at each kerb spot just now, for tripPose and guidePose.
  */
 export function giveWay(cars, t, dt, how = {}) {
   // What stands at each trip's two ends just now, for the cars that steer round them.
@@ -399,26 +503,54 @@ export function giveWay(cars, t, dt, how = {}) {
     if (!(st.lag >= 0)) st.lag = 0;
     if (!Number.isFinite(st.rate)) st.rate = 0;
     if (!(st.tuck >= 0)) st.tuck = 0;
+    if (!(st.tight >= 0)) st.tight = 0;
+    if (c.guide || c.loose) continue;
     const [a, b] = restsAt(c.trip, tripPose(c.trip, t - st.lag, () => 0));
     rests.set(`a${c.trip.id}`, a);
     rests.set(`b${c.trip.id}`, b);
   }
-  const hold = (key) => (key.charCodeAt(0) === 112 ? (how.gone?.(key) ? 0 : 1) : rests.get(key) ?? 0); // 112: "p", a parked car
+  // (97, 98: "a" and "b", the two ends of a trip. Anything else is a car standing there until somebody drives it off.)
+  const hold = (key) => {
+    const kind = key.charCodeAt(0);
+    return kind === 97 || kind === 98 ? rests.get(key) ?? 0 : how.gone?.(key) ? 0 : 1;
+  };
   for (const c of cars) {
-    const tau = t - c.st.lag;
-    c.pose = tripPose(c.trip, tau, hold, c.st.tuck);
-    c.box = boxOf(c.pose);
-    c.ahead = LOOKS.map((s) => {
-      const pose = tripPose(c.trip, tau + s, hold);
-      return pose.moving ? boxOf(pose) : null;
-    });
+    c.waits = 0; // 2: for something it is about to run into; 1: for a car coming the other way through a narrow stretch ahead
+    c.jam = false;
+    if (c.loose) {
+      // Where it is, and where it will be if it keeps straight on as it is going.
+      const l = c.loose;
+      const fast = l.speed > 1;
+      c.pose = { x: l.x, y: l.y, yaw: l.yaw, moving: fast, leg: 1, rolled: 0, out: false, over: false };
+      c.box = boxOf(c.pose);
+      c.ahead = LOOKS.map((s, i) => (fast && i < AHEAD_S.length ? { x: c.box.x + c.box.fx * l.speed * s, y: c.box.y + c.box.fy * l.speed * s, fx: c.box.fx, fy: c.box.fy } : null));
+      c.going = true;
+      c.rank = 3;
+      c.st.blocked = !fast; // (standing: the others reckon with where it is, not with where it is going)
+      continue;
+    }
+    if (c.guide) {
+      const g = c.guide;
+      c.pose = guidePose(c.trip, g.along, hold, c.st.tuck, c.st.tight);
+      c.box = boxOf(g.at ?? c.pose);
+      c.ahead = LOOKS.map((s) => {
+        const pose = guidePose(c.trip, g.along + g.pace * s, hold, 0, c.st.tight);
+        return pose.moving ? boxOf(pose) : null;
+      });
+    } else {
+      const tau = t - c.st.lag;
+      c.pose = tripPose(c.trip, tau, hold, c.st.tuck, c.st.tight);
+      c.box = boxOf(c.pose);
+      c.ahead = LOOKS.map((s) => {
+        const pose = tripPose(c.trip, tau + s, hold, 0, c.st.tight);
+        return pose.moving ? boxOf(pose) : null;
+      });
+    }
     c.going = c.pose.moving || c.ahead.some((box) => box);
     // Who gives way to whom when two would meet: a car pulling out waits for one in its lane, and a car in its
     // lane for one that is already out round a parked car or pulling in.
     const left = c.trip.length - c.pose.rolled;
     c.rank = !c.pose.moving || c.pose.rolled < EASE_M ? 0 : c.pose.out || left < EASE_M ? 2 : 1;
-    c.waits = 0; // 2: for something it is about to run into; 1: for a car coming the other way through a narrow stretch ahead
-    c.jam = false;
   }
   /**
    * Whether `a`, going on as its timetable has it, would run into `b`: where b will be, or where b stands if it
@@ -447,12 +579,25 @@ export function giveWay(cars, t, dt, how = {}) {
     for (let j = i + 1; j < cars.length; j++) {
       const b = cars[j];
       if (!a.going || !b.going) continue; // (a car at rest at the kerb is steered round, not waited for)
+      if (a.loose && b.loose) continue;
       const rx = b.box.x - a.box.x, ry = b.box.y - a.box.y;
       if (rx * rx + ry * ry > 150 * 150) continue;
-      if (boxesMeet(a.box, b.box)) continue; // (inside each other already: nothing is gained by holding them there)
-      const ab = t < a.st.ghost ? 0 : wouldHit(a, b);
-      const ba = t < b.st.ghost ? 0 : wouldHit(b, a);
+      if (boxesMeet(a.box, b.box)) {
+        // Side by side already, or inside each other: nothing is gained by holding them there. But one that
+        // stands drawn in to let the other squeeze by stays as it is until the other has gone by.
+        const aStands = !a.loose && !!a.st.blocked && a.st.rate > 0.8;
+        const bStands = !b.loose && !!b.st.blocked && b.st.rate > 0.8;
+        if (aStands && !bStands) a.waits = 2;
+        else if (bStands && !aStands) b.waits = 2;
+        continue;
+      }
+      const ab = a.loose || t < a.st.ghost ? 0 : wouldHit(a, b);
+      const ba = b.loose || t < b.st.ghost ? 0 : wouldHit(b, a);
       if (!ab && !ba) continue;
+      const aBehind = rx * a.box.fx + ry * a.box.fy > 0 && -(rx * b.box.fx + ry * b.box.fy) <= 0;
+      const bBehind = -(rx * b.box.fx + ry * b.box.fy) > 0 && rx * a.box.fx + ry * a.box.fy <= 0;
+      // (A car is not stopped for one that somebody is driving up behind it: that is for them to see to.)
+      if ((a.loose && aBehind) || (b.loose && bBehind)) continue;
       if (ab && ba) {
         // Each would run into the other. If one is standing already, the other cannot go through it, so both
         // stand: a jam, once both have. Otherwise the one behind waits; and of two that face each other, the
@@ -463,8 +608,6 @@ export function giveWay(cars, t, dt, how = {}) {
           b.waits = Math.max(b.waits, ba);
           continue;
         }
-        const aBehind = rx * a.box.fx + ry * a.box.fy > 0 && -(rx * b.box.fx + ry * b.box.fy) <= 0;
-        const bBehind = -(rx * b.box.fx + ry * b.box.fy) > 0 && rx * a.box.fx + ry * a.box.fy <= 0;
         const aWaits = aBehind ? true : bBehind ? false : a.rank !== b.rank ? a.rank < b.rank : a.trip.id > b.trip.id;
         if (aWaits) a.waits = Math.max(a.waits, ab); else b.waits = Math.max(b.waits, ba);
       } else if (ab) a.waits = Math.max(a.waits, ab);
@@ -473,10 +616,11 @@ export function giveWay(cars, t, dt, how = {}) {
   }
   const ease = 1 - Math.exp(-5 * dt);
   for (const c of cars) {
+    if (c.loose) continue;
     const st = c.st;
     // Two that wait for each other: after a while the one with the smaller number goes, through the other if need be.
     st.stuck = c.jam ? (st.stuck ?? 0) + dt : 0;
-    if (st.stuck > STUCK_S + (c.trip.id % 7)) { st.ghost = t + 6; st.stuck = 0; c.waits = 0; }
+    if (st.stuck > STUCK_S + (c.trip.id % 7) + (c.pose.over ? 0 : KERB_STUCK_S)) { st.ghost = t + GHOST_S; st.stuck = 0; c.waits = 0; }
     // For a car coming through a narrow stretch it waits where there is room: so, out round a parked car
     // itself, it goes on until it is back in its lane, and waits there.
     const byCar = c.waits === 2 || (c.waits === 1 && !c.pose.out);
@@ -489,7 +633,10 @@ export function giveWay(cars, t, dt, how = {}) {
     if (st.lag === 0 && st.rate < 0) st.rate = 0;
     // Standing for another car, it draws in to its kerb as far as there is room, to let the other by.
     st.tuck = Math.min(1, Math.max(0, st.tuck + (blocked && byCar && st.rate > 0.8 ? dt : -dt) * 1.2));
+    // Let out of a jam, it squeezes by: closer than it would choose to what stands at the kerbs, for as long as that lasts.
+    st.tight = Math.min(1, Math.max(0, st.tight + (t < st.ghost ? dt : -dt) * 1.2));
     st.blocked = blocked;
     st.byCar = byCar;
   }
+  return { hold };
 }

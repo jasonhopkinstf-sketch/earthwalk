@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "EarthLifeMotion.h"
 #include "EarthMounts.h"
 #include "EarthWalkNet.h"
 #include "EarthWorld.h"
@@ -255,8 +256,18 @@ private:
 		int32 Hops = 0; // times it was lifted past something in the way
 		double Age = 0.0; // seconds since it set off
 		bool bMore = false; // a long drive: Path is one leg of it, and the server sends the next as its end comes near
+		/**
+		 * A drive along a road is a guided car's (EarthLifeMotion.h): it steers out round what stands at the kerb and
+		 * gives way to the other cars. Guide is its way (the lane the server sent), Along how far down it the car
+		 * has got, and Give what it keeps of giving way. Null for a ride across country.
+		 */
+		TSharedPtr<EarthLife::FTrip> Guide;
+		TSharedPtr<EarthLife::FGiveState> Give;
+		double Along = 0.0;
 	};
 	FTrip Trip;
+	/** Makes the trip a guided car's, from the order that set it off or sent its next leg. */
+	void Driven(const FEarthOrder& Order, double Px, double Pz);
 	bool bRemount = false;
 	uint32 RemountThing = 0;
 	FString RemountSp;
@@ -289,6 +300,14 @@ private:
 	// Taxis somebody has boarded (riding draws those), and the ones whose arrival I have been told of.
 	TSet<uint32> TaxisUsed;
 	TSet<uint32> TaxisTold;
+	/** A taxi on its way is a guided car: its way, for the world as it is now (First: where its first point was put), and what it keeps of giving way. */
+	struct FTaxiWay
+	{
+		TSharedPtr<EarthLife::FTrip> Trip;
+		TSharedPtr<EarthLife::FGiveState> St;
+		FVector2D First = FVector2D::ZeroVector;
+	};
+	TMap<uint32, FTaxiWay> TaxiWays;
 
 	// The door E would use, and which side of it I am on.
 	bool bDoorNear = false;
