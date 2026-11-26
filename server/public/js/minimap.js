@@ -15,7 +15,7 @@
 // `await earthwalk.minimap.cost()` in the console measures it again.
 
 import * as THREE from "three";
-import { EDGE, KINDS, LEGEND_H, SIDE, SPAN, goingWords, nextSize, place, raceMarks, sizeName, sizeNamed, sizeSaid } from "./mapmarks.js";
+import { DOOR_KINDS, EDGE, KINDS, LEGEND_H, LEGEND_ROWS, doorKind, SIDE, SPAN, goingWords, nextSize, place, raceMarks, sizeName, sizeNamed, sizeSaid } from "./mapmarks.js";
 
 /** The picture is this much wider than what is shown, so the map can slide under a moving player until the next picture. */
 const SLACK = 1.28;
@@ -129,7 +129,8 @@ export class MiniMap {
   findStill(meX, meZ) {
     const { houses, traffic, riding } = this;
     const reach = SPAN[this.size] * 0.75; // to the corners
-    this.still = houses.doorsNear(meX, meZ, reach).map((at) => ({ kind: "door", x: at.x, z: at.z }));
+    // (A door is marked by what its building is: a house, a shop, an office, a church, a school, a hospital.)
+    this.still = houses.doorsNear(meX, meZ, reach).map((at) => ({ kind: doorKind(at.use), x: at.x, z: at.z }));
     for (const car of traffic.parked) {
       if (riding.hidden.has(car.id) || Math.abs(car.x - meX) > reach || Math.abs(car.z - meZ) > reach) continue;
       this.still.push({ kind: "parked", x: car.x, z: car.z });
@@ -138,7 +139,7 @@ export class MiniMap {
     let nearest = null;
     let best = Infinity;
     for (const stop of traffic.stops({ x: meX, z: meZ }, 1500)) {
-      const mark = { kind: "station", x: stop.x, z: stop.z };
+      const mark = { kind: "station", x: stop.x, z: stop.z, label: "Station" };
       const off = (stop.x - meX) ** 2 + (stop.z - meZ) ** 2;
       if (off < best) { best = off; nearest = mark; }
       this.still.push(mark);
@@ -245,7 +246,7 @@ export class MiniMap {
       this.stroke(GOLD, 3);
     }
     // Doors and parked cars are many, and small: all of a kind are drawn in one go.
-    for (const kind of ["door", "parked"]) {
+    for (const kind of [...DOOR_KINDS, "parked"]) {
       const k = KINDS[kind], half = k.wide / 2;
       pen.beginPath();
       for (const m of marks) {
@@ -261,13 +262,13 @@ export class MiniMap {
     }
     // The rest are few, and stand out; and at the map's edge, pointing the way, what matters and is off it.
     const order = (m) => (KINDS[m.kind].points ? 1 : 0);
-    for (const m of marks.filter((each) => each.kind !== "door" && each.kind !== "parked").sort((a, b) => order(a) - order(b))) {
+    for (const m of marks.filter((each) => !DOOR_KINDS.includes(each.kind) && each.kind !== "parked").sort((a, b) => order(a) - order(b))) {
       const at = place(m.kind, m.x - meX, m.z - meZ, side, span, m.point);
       if (!at) continue;
       const x = mid + at.x, y = mid + at.y;
       if (at.on) {
         this.symbol(m.kind, x, y);
-        if (m.label && (this.size === 2 || m.kind === "friend")) this.words(m.label.slice(0, 18), x + 10, y, "left");
+        if (m.label && (this.size === 2 || m.kind === "friend" || m.kind === "station")) this.words(m.label.slice(0, 18), x + (m.kind === "station" ? 15 : 10), y, "left");
         continue;
       }
       // An arrowhead, pointing out.
@@ -328,7 +329,7 @@ export class MiniMap {
       pen.fillStyle = "rgba(22, 28, 38, 0.92)";
       pen.fill();
       Object.entries(KINDS).forEach(([kind, k], i) => {
-        const x = 18 + Math.floor(i / 4) * (whole / 2), y = top + 15 + (i % 4) * 21;
+        const x = 18 + Math.floor(i / LEGEND_ROWS) * (whole / 2), y = top + 15 + (i % LEGEND_ROWS) * 21;
         this.symbol(kind, x, y);
         this.words(k.words, x + 14, y + 0.5, "left", 13, "#fff", false, "400");
       });
@@ -360,7 +361,13 @@ export class MiniMap {
       pen.arc(x, y, 3, 0, Math.PI * 2);
       pen.fillStyle = "#fff";
       pen.fill();
-    } else if (k.letter) this.words(k.letter, x, y + 0.5, "center", 10, INK, false);
+    } else if (k.letter) this.words(k.letter, x, y + 0.5, "center", k.light ? 14 : 10, k.light ? "#fff" : INK, false);
+    // (A station has a white line inside its ink one, like a sign: it is the mark people look for.)
+    if (k.light) {
+      pen.beginPath();
+      pen.roundRect(x - half + 2.5, y - half + 2.5, k.wide - 5, k.wide - 5, 1.5);
+      this.stroke("#fff", 1.5);
+    }
   }
 
   /** Words on the map. A dark copy a pixel off makes them read over anything. */

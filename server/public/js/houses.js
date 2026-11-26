@@ -172,7 +172,7 @@ export class Houses {
 
   doorAt(chunk, door) {
     const { world } = this;
-    return { x: (chunk.x + door.u - world.originX) * world.tileM, z: (chunk.y + door.v - world.originY) * world.tileM };
+    return { x: (chunk.x + door.u - world.originX) * world.tileM, z: (chunk.y + door.v - world.originY) * world.tileM, use: door.use ?? "" };
   }
 
   left() {

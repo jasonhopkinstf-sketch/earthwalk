@@ -23,7 +23,25 @@ struct FEarthMapMark
 		Taxi,    // the taxi the player called
 		Goal,    // where the player is being taken
 		Gate,    // a gate of the race still to pass
+		// A door of somewhere that is not a house, by what the building is (doorKind in mapmarks.js).
+		Shop,    // a shop, a café, a mall, a petrol station
+		Work,    // an office, a factory, a warehouse
+		Worship, // a church, a mosque, a temple
+		School,
+		Health,  // a hospital, a clinic
 	};
+	/** The mark for a door, from what its building is used for (FEarthDoor::Use; empty, or "lobby", for somewhere people live). */
+	static EKind DoorKind(const FString& Use)
+	{
+		if (Use == TEXT("shop") || Use == TEXT("cafe") || Use == TEXT("mall") || Use == TEXT("fuel")) { return EKind::Shop; }
+		if (Use == TEXT("office") || Use == TEXT("factory") || Use == TEXT("warehouse")) { return EKind::Work; }
+		if (Use == TEXT("church") || Use == TEXT("mosque") || Use == TEXT("temple")) { return EKind::Worship; }
+		if (Use == TEXT("school")) { return EKind::School; }
+		if (Use == TEXT("hospital") || Use == TEXT("clinic")) { return EKind::Health; }
+		return EKind::Door;
+	}
+	/** A door of any kind: many and small on the map. */
+	static bool IsDoor(EKind Kind) { return Kind == EKind::Door || Kind >= EKind::Shop; }
 	EKind Kind = EKind::Door;
 	double X = 0.0;
 	double Z = 0.0;

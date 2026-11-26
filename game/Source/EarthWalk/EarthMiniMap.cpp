@@ -37,7 +37,7 @@ namespace
 	constexpr double SmallSpan = 220.0;
 	constexpr double LargeSpan = 640.0;
 	constexpr float Edge = 3.f;         // the ink line round it
-	constexpr float LegendHeight = 96.f; // under the large map: what each mark is
+	constexpr float LegendHeight = 162.f; // under the large map: what each mark is
 	// The picture is this much wider than what is shown, so the map can slide under a moving player until the next picture.
 	constexpr double PictureSlack = 1.28;
 	constexpr int32 SmallRes = 256;
@@ -62,6 +62,11 @@ namespace
 		case FEarthMapMark::EKind::MyCar: return FLinearColor(FColor(255, 140, 30));
 		case FEarthMapMark::EKind::Taxi: return Gold;
 		case FEarthMapMark::EKind::Goal: return FLinearColor(FColor(232, 52, 60));
+		case FEarthMapMark::EKind::Shop: return FLinearColor(FColor(255, 111, 174));
+		case FEarthMapMark::EKind::Work: return FLinearColor(FColor(185, 120, 63));
+		case FEarthMapMark::EKind::Worship: return FLinearColor(FColor(31, 181, 168));
+		case FEarthMapMark::EKind::School: return FLinearColor(FColor(182, 224, 74));
+		case FEarthMapMark::EKind::Health: return FLinearColor(FColor(255, 77, 77));
 		default: return FLinearColor(FColor(170, 90, 220));
 		}
 	}
@@ -142,9 +147,16 @@ public:
 		{
 			const FLinearColor Colour = ColourOf(Kind);
 			// Doors and parked cars are many, and small; the rest are few, and stand out.
-			const float Wide = Kind == FEarthMapMark::EKind::Parked ? 7.f : Kind == FEarthMapMark::EKind::Door ? 6.f : Kind == FEarthMapMark::EKind::Goal ? 17.f : 14.f;
-			const FSlateBrush* Shape = Kind == FEarthMapMark::EKind::Door ? &SmallSquare : Kind == FEarthMapMark::EKind::Station ? &Square : Kind == FEarthMapMark::EKind::Parked ? &SmallDisc : &Disc;
+			// (A house's door is the smallest; the door of a shop, an office, a church, a school or a hospital a little bigger; a station the biggest of all.)
+			const float Wide = Kind == FEarthMapMark::EKind::Parked ? 7.f : Kind == FEarthMapMark::EKind::Door ? 6.f : FEarthMapMark::IsDoor(Kind) ? 9.f : Kind == FEarthMapMark::EKind::Goal ? 17.f
+				: Kind == FEarthMapMark::EKind::Station ? 22.f : 14.f;
+			const FSlateBrush* Shape = FEarthMapMark::IsDoor(Kind) ? &SmallSquare : Kind == FEarthMapMark::EKind::Station ? &Square : Kind == FEarthMapMark::EKind::Parked ? &SmallDisc : &Disc;
 			Box(L, At - FVector2f(Wide * 0.5f), FVector2f(Wide), Shape, Colour);
+			if (Kind == FEarthMapMark::EKind::Station)
+			{
+				// A white S on it, like a sign: it is the mark people look for.
+				Text(L + 1, At - FVector2f(0.f, 8.5f), TEXT("S"), Words, FLinearColor::White, 0, false);
+			}
 			if (Kind == FEarthMapMark::EKind::Goal)
 			{
 				Box(L + 1, At - FVector2f(3.f), FVector2f(6.f), &Dot, FLinearColor::White);
@@ -198,7 +210,7 @@ public:
 			{
 				const int32 L = Layer + (PointsFromEdge(Mark.Kind) ? 8 : Mark.Kind == FEarthMapMark::EKind::Station ? 6 : 4);
 				Symbol(L, Mark.Kind, Middle + Away);
-				if (!Mark.Label.IsEmpty() && (V.Size == 2 || Mark.Kind == FEarthMapMark::EKind::Friend))
+				if (!Mark.Label.IsEmpty() && (V.Size == 2 || Mark.Kind == FEarthMapMark::EKind::Friend || Mark.Kind == FEarthMapMark::EKind::Station))
 				{
 					Text(L + 2, Middle + Away + FVector2f(10.f, -7.f), Mark.Label.Left(18), Small, FLinearColor::White, -1);
 				}
@@ -279,8 +291,13 @@ public:
 			Box(Layer, FVector2f(0.f, Top), FVector2f(Whole, LegendHeight), &Panel, PanelColor);
 			static const TPair<FEarthMapMark::EKind, const TCHAR*> Rows[] = {
 				{ FEarthMapMark::EKind::Friend, TEXT("A friend") },
-				{ FEarthMapMark::EKind::Door, TEXT("A door you can go in") },
-				{ FEarthMapMark::EKind::Station, TEXT("A train stops here") },
+				{ FEarthMapMark::EKind::Door, TEXT("A house you can go in") },
+				{ FEarthMapMark::EKind::Shop, TEXT("A shop, café or petrol station") },
+				{ FEarthMapMark::EKind::Work, TEXT("An office, factory or warehouse") },
+				{ FEarthMapMark::EKind::Worship, TEXT("A church, mosque or temple") },
+				{ FEarthMapMark::EKind::School, TEXT("A school") },
+				{ FEarthMapMark::EKind::Health, TEXT("A hospital or clinic") },
+				{ FEarthMapMark::EKind::Station, TEXT("A train station") },
 				{ FEarthMapMark::EKind::Parked, TEXT("A parked car") },
 				{ FEarthMapMark::EKind::MyCar, TEXT("Your own car") },
 				{ FEarthMapMark::EKind::Taxi, TEXT("Your taxi") },
@@ -289,7 +306,8 @@ public:
 			};
 			for (int32 i = 0; i < UE_ARRAY_COUNT(Rows); ++i)
 			{
-				const FVector2f At(18.f + (i / 4) * (Whole * 0.5f), Top + 15.f + (i % 4) * 21.f);
+				const int32 PerColumn = (UE_ARRAY_COUNT(Rows) + 1) / 2;
+				const FVector2f At(18.f + (i / PerColumn) * (Whole * 0.5f), Top + 15.f + (i % PerColumn) * 21.f);
 				Symbol(Layer + 1, Rows[i].Key, At);
 				Text(Layer + 3, At + FVector2f(14.f, -7.5f), Rows[i].Value, Words, FLinearColor::White, -1, false);
 			}
@@ -461,7 +479,7 @@ void UEarthMiniMap::FindStill()
 	for (const FEarthDoor& Door : Doors)
 	{
 		FEarthMapMark& Mark = Still.AddDefaulted_GetRef();
-		Mark.Kind = FEarthMapMark::EKind::Door;
+		Mark.Kind = FEarthMapMark::DoorKind(Door.Use); // by what its building is: a house, a shop, an office, a church, a school, a hospital
 		Mark.X = Door.X;
 		Mark.Z = Door.Z;
 	}
@@ -491,6 +509,7 @@ void UEarthMiniMap::FindStill()
 			}
 			FEarthMapMark& Mark = Still.AddDefaulted_GetRef();
 			Mark.Kind = FEarthMapMark::EKind::Station;
+			Mark.Label = TEXT("Station");
 			Mark.X = Spot.X;
 			Mark.Z = Spot.Z;
 		}
@@ -509,7 +528,7 @@ void UEarthMiniMap::FindStill()
 		FString Stops;
 		for (const FEarthMapMark& Mark : Still)
 		{
-			++Counts[Mark.Kind == FEarthMapMark::EKind::Door ? 0 : Mark.Kind == FEarthMapMark::EKind::Parked ? 1 : 2];
+			++Counts[FEarthMapMark::IsDoor(Mark.Kind) ? 0 : Mark.Kind == FEarthMapMark::EKind::Parked ? 1 : 2];
 			if (Mark.Kind == FEarthMapMark::EKind::Station)
 			{
 				Stops += FString::Printf(TEXT(" (%.0f m east, %.0f m south)"), Mark.X - View->MeX, Mark.Z - View->MeZ);

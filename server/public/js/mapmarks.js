@@ -9,19 +9,32 @@ export const SIDE = { 1: 200, 2: 420 };
 export const SPAN = { 1: 220, 2: 640 };
 /** The ink line round the map, and under the large one the box that says what each mark is. */
 export const EDGE = 3;
-export const LEGEND_H = 96;
+export const LEGEND_H = 162;
 
 /** What each mark is, in the order the legend lists them. */
 export const KINDS = {
   friend: { colour: "#40c860", words: "A friend", wide: 14, shape: "disc", points: true },
-  door: { colour: "#fffdf4", words: "A door you can go in", wide: 6, shape: "square", points: false },
-  station: { colour: "#3478e6", words: "A train stops here", wide: 14, shape: "square", points: false },
+  door: { colour: "#fffdf4", words: "A house you can go in", wide: 6, shape: "square", points: false },
+  shop: { colour: "#ff6fae", words: "A shop, café or petrol station", wide: 9, shape: "square", points: false },
+  work: { colour: "#b9783f", words: "An office, factory or warehouse", wide: 9, shape: "square", points: false },
+  worship: { colour: "#1fb5a8", words: "A church, mosque or temple", wide: 9, shape: "square", points: false },
+  school: { colour: "#b6e04a", words: "A school", wide: 9, shape: "square", points: false },
+  health: { colour: "#ff4d4d", words: "A hospital or clinic", wide: 9, shape: "square", points: false },
+  station: { colour: "#3478e6", words: "A train station", wide: 22, shape: "square", points: false, letter: "S", light: true },
   parked: { colour: "#d6deec", words: "A parked car", wide: 7, shape: "disc", points: false },
   mycar: { colour: "#ff8c1e", words: "Your own car", wide: 14, shape: "disc", points: true, letter: "C" },
   taxi: { colour: "#f5c518", words: "Your taxi", wide: 14, shape: "disc", points: true, letter: "T" },
   goal: { colour: "#e8343c", words: "Where you are going", wide: 17, shape: "disc", points: true },
   gate: { colour: "#aa5adc", words: "A gate of the race", wide: 14, shape: "disc", points: true },
 };
+
+/** The kinds of mark that are doors: a house's, and one for each sort of building that is not a house. Many and small, they are drawn all of a kind together. */
+export const DOOR_KINDS = ["door", "shop", "work", "worship", "school", "health"];
+const DOOR_OF = { shop: "shop", cafe: "shop", mall: "shop", fuel: "shop", office: "work", factory: "work", warehouse: "work", church: "worship", mosque: "worship", temple: "worship", school: "school", hospital: "health", clinic: "health" };
+/** Which mark a door gets, from what its building is used for (the `use` of a door in the labels; none, or "lobby", for somewhere people live). */
+export const doorKind = (use) => DOOR_OF[use] ?? "door";
+/** How many rows the list under the large map has: its marks in two columns. */
+export const LEGEND_ROWS = Math.ceil(Object.keys(KINDS).length / 2);
 
 /** M: small, large, hidden, small again. */
 export const nextSize = (size) => (size === 1 ? 2 : size === 2 ? 0 : 1);

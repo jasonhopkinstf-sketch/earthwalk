@@ -24,6 +24,14 @@ export interface Trip {
 
 export const PARKED_CAP = 60;
 export const TRIP_CAP = 14;
+/** Cars that only pass through along the main roads (motorways, bridges): so many a chunk at most, on top of the trips from kerbs. */
+export const THROUGH_CAP = 4;
+/** The main roads they keep to, with their pace in metres a second. Nobody parks on these, so without them a motorway or a harbour bridge had no cars at all. */
+const THROUGH: Record<string, number> = { motorway: 16, motorway_link: 11, trunk: 14, trunk_link: 10, primary: 11, secondary: 9.5 };
+/** One sets off every so far along such a road (where the dice say so), and drives so far before it turns back. */
+const THROUGH_EVERY_M = 220;
+const THROUGH_LEAST_M = 250;
+const THROUGH_WIDE_M = 6;
 
 /** Roads cars use, with their pace in metres a second. Gentle: a player runs at 11. */
 const SPEED: Record<string, number> = { living_street: 3, residential: 5.5, road: 5.5, unclassified: 6.5, tertiary: 8, secondary: 9.5, primary: 11 };
@@ -148,8 +156,75 @@ export function placeTraffic(cx: number, cy: number, features: Features): { park
     if (trip) trips.push(trip);
     else parked.push({ wx: sp.kerb[0], wy: sp.kerb[1], yaw: heading(sp.face[0], sp.face[1]), id: sp.seed || 1 });
   }
+  // ---- through traffic: cars that pass along the main roads, one-way carriageways and bridges included. Each drives
+  // some hundreds of metres along the road and, after a moment, back: there is no kerb to it and nothing parked.
+  // (Two-way roads with room for two only: a trip is out and back along the same line, so on a one-way carriageway
+  // or a narrow link the car would come back against the flow and meet the next one head on. Measured: 220 such
+  // meetings an hour round Devonport. A motorway bridge, whose carriageways are one-way, waits for trips that go one way.)
+  const mains = features.roads.filter((r) => r.cls === "road" && r.hw !== undefined && r.hw in THROUGH && !r.oneway && r.width >= THROUGH_WIDE_M && r.pts.length >= 2);
+  const mainNodes = new Map<string, { r: number; i: number }[]>();
+  mains.forEach((road, r) => road.pts.forEach((p, i) => {
+    const k = key(p);
+    mainNodes.set(k, [...(mainNodes.get(k) ?? []), { r, i }]);
+  }));
+  let passing = 0;
+  mains.forEach((road, r) => {
+    let along = 0, slot = 0;
+    for (let i = 0; i + 1 < road.pts.length && passing < THROUGH_CAP; i++) {
+      along += metres(road.pts[i], road.pts[i + 1]);
+      if (along < (slot + 0.5) * THROUGH_EVERY_M) continue;
+      slot = Math.floor(along / THROUGH_EVERY_M) + 1;
+      const p = road.pts[i];
+      if (p[0] < cx || p[0] >= cx + 1 || p[1] < cy || p[1] >= cy + 1) continue; // another chunk's to send
+      const seed = hash32(hash32(road.id, 0x7468), slot) || 1;
+      if (seed % 3 === 0) continue;
+      const trip = through(r, i, seed);
+      if (trip) { trips.push(trip); passing++; }
+    }
+  });
   const step = Math.max(1, Math.ceil(parked.length / PARKED_CAP));
   return { parked: parked.filter((_, i) => i % step === 0), trips };
+
+  /** A car passing through: from a point of a main road, along it (keeping straight on where roads meet) for 300 to 700 m. */
+  function through(r0: number, i0: number, seed: number): Trip | null {
+    const target = 300 + ((seed >>> 12) % 400);
+    let r = r0;
+    let dir = (seed >>> 5) % 2 === 0 ? 1 : -1;
+    let i = i0 + dir;
+    if (!mains[r].pts[i]) { dir = -dir; i = i0 + dir; }
+    if (!mains[r].pts[i]) return null;
+    const line: { p: Pt; vmax: number; meet: boolean; road: number }[] = [{ p: mains[r].pts[i0], vmax: THROUGH[mains[r].hw!], meet: false, road: mains[r].id }];
+    const seen = new Set<string>([key(mains[r].pts[i0])]);
+    let width = mains[r].width;
+    let length = 0;
+    for (let hops = 0; hops < 400 && length < target; hops++) {
+      const p = mains[r].pts[i];
+      const k = key(p);
+      if (seen.has(k)) break;
+      seen.add(k);
+      const from = line[line.length - 1].p;
+      length += metres(from, p);
+      // (Where roads meet it does not slow as a street car does: this is the main road, and it keeps to it.)
+      line.push({ p, vmax: THROUGH[mains[r].hw!], meet: false, road: mains[r].id });
+      width = Math.min(width, mains[r].width);
+      const inDir: [number, number] = [p[0] - from[0], p[1] - from[1]];
+      let best: { r: number; i: number; turn: number } | null = null;
+      for (const h of mainNodes.get(k) ?? []) {
+        for (const d of [1, -1]) {
+          const q = mains[h.r].pts[h.i + d];
+          if (!q || (q[0] === from[0] && q[1] === from[1])) continue;
+          const o: [number, number] = [q[0] - p[0], q[1] - p[1]];
+          const turn = Math.abs(Math.atan2(inDir[0] * o[1] - inDir[1] * o[0], inDir[0] * o[0] + inDir[1] * o[1]));
+          if (turn < 1.0 && (!best || turn < best.turn)) best = { r: h.r, i: h.i + d, turn };
+        }
+      }
+      if (!best) break; // the road ends, or turns too sharply to be the same road
+      r = best.r;
+      i = best.i;
+    }
+    if (length < THROUGH_LEAST_M) return null;
+    return timed(line, length, width, seed, 6 + ((seed >>> 3) % 9), 6 + ((seed >>> 17) % 9)); // (a short rest: it stands in a traffic lane, not at a kerb)
+  }
 
   /**
    * A trip from a kerb space: out along the street away from the way the parked car faces (it turns
@@ -237,7 +312,14 @@ export function placeTraffic(cx: number, cy: number, features: Features): { park
     }
     if (total < 0) return null;
     ends.push(kerbAt(total).kerb);
+    return timed(line, total, width, sp.seed || 1, 60 + ((sp.seed >>> 3) % 180), 30 + ((sp.seed >>> 17) % 90));
+  }
 
+  /** A way worked out (`line`, of which the first `total` metres are driven) as a trip: a point every 4 m, and when the car is at each. */
+  function timed(line: { p: Pt; vmax: number; meet: boolean; road: number }[], total: number, width: number, id: number, dwellA: number, dwellB: number): Trip {
+    const dist: number[] = [0];
+    for (let n = 1; n < line.length; n++) dist.push(dist[n - 1] + metres(line[n - 1].p, line[n].p));
+    const meetsAt = line.map((l, n) => (l.meet ? dist[n] : -1)).filter((d) => d >= 0);
     // ---- a point every 4 m, each with the fastest the car may go there
     const count = Math.max(2, Math.round(total / STEP_M));
     const ds = total / count;
@@ -269,7 +351,7 @@ export function placeTraffic(cx: number, cy: number, features: Features): { park
       t += ds / ((cap[n - 1] + cap[n]) / 2);
       path.push([pts[n][0], pts[n][1], Math.round(t * 100) / 100]);
     }
-    return { id: sp.seed || 1, w: width, left, dwellA: 60 + ((sp.seed >>> 3) % 180), dwellB: 30 + ((sp.seed >>> 17) % 90), path, roads: via };
+    return { id, w: width, left, dwellA, dwellB, path, roads: via };
   }
 }
 

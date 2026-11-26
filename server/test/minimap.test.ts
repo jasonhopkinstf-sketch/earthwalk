@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { KINDS, SIDE, SPAN, far, goingWords, nextSize, place, raceMarks, sizeName, sizeNamed, sizeSaid } from "../public/js/mapmarks.js";
+import { KINDS, LEGEND_H, doorKind, SIDE, SPAN, far, goingWords, nextSize, place, raceMarks, sizeName, sizeNamed, sizeSaid } from "../public/js/mapmarks.js";
 import { prepare, stopsAlong } from "../public/js/trafficmotion.js";
 
 test("M makes the little map large, hides it, and brings it back; the choice has a name to be kept under", () => {
@@ -61,7 +61,7 @@ test("a train's stops are the ends of its run and wherever its timetable has it 
 });
 
 test("the map's marks are the Windows game's, in the same colours", { skip: !existsSync(new URL("../../game/Source/EarthWalk/EarthMiniMap.cpp", import.meta.url)) && "the Windows game's files are not here" }, () => {
-  const cpp = readFileSync(new URL("../../game/Source/EarthWalk/EarthMiniMap.cpp", import.meta.url), "utf8");
+  const cpp = readFileSync(new URL("../../game/Source/EarthWalk/EarthMiniMap.cpp", import.meta.url), "utf8") + readFileSync(new URL("../../game/Source/EarthWalk/EarthMiniMap.h", import.meta.url), "utf8");
   const colour = (kind: string): string => {
     const m = new RegExp(`EKind::${kind}: return (?:FLinearColor\\(FColor\\((\\d+), (\\d+), (\\d+)\\)\\)|Gold)`).exec(cpp);
     assert.ok(m, `the Windows colour of ${kind}`);
@@ -70,6 +70,14 @@ test("the map's marks are the Windows game's, in the same colours", { skip: !exi
   assert.equal(KINDS.friend.colour, colour("Friend"));
   assert.equal(KINDS.door.colour, colour("Door"));
   assert.equal(KINDS.station.colour, colour("Station"));
+  for (const [kind, name] of [["shop", "Shop"], ["work", "Work"], ["worship", "Worship"], ["school", "School"], ["health", "Health"]] as const) assert.equal(KINDS[kind].colour, colour(name));
+  // A door is marked by what its building is, by the same rule in both games.
+  for (const [use, kind, name] of [["cafe", "shop", "Shop"], ["fuel", "shop", "Shop"], ["warehouse", "work", "Work"], ["temple", "worship", "Worship"], ["school", "school", "School"], ["clinic", "health", "Health"]] as const) {
+    assert.equal(doorKind(use), kind);
+    assert.match(cpp, new RegExp(`Use == TEXT\\("${use}"\\)[^}]*return EKind::${name};`), `${use} is ${name} in the Windows game`);
+  }
+  assert.deepEqual([doorKind(""), doorKind("lobby"), doorKind(undefined)], ["door", "door", "door"]);
+  assert.match(cpp, new RegExp(`LegendHeight = ${LEGEND_H}\\.`));
   assert.equal(KINDS.parked.colour, colour("Parked"));
   assert.equal(KINDS.mycar.colour, colour("MyCar"));
   assert.equal(KINDS.taxi.colour, colour("Taxi"));
