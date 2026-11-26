@@ -16,7 +16,7 @@ import { heightOn, liftAt, prepareSpans, type Profile, rampsOf, spansOf, SURFACE
 import { venuesOf } from "./venues.ts";
 
 /** Bump when label placement changes, so cached label files are rebuilt. */
-export const LABELS_REV = 24;
+export const LABELS_REV = 28;
 
 /** Labels built while the railway tracks could not be fetched: complete but for trains, and not to be kept. */
 export const partialLabels = new WeakSet<Buffer>();
@@ -36,6 +36,11 @@ export interface LabelItem {
    * Trains have `da`, `db` and `pts` too ("Trains"). A name sign's `w` is how wide its board may be, in metres.
    */
   w?: number;
+  /**
+   * Routes: 1 for a one-way trip (along a carriageway where traffic goes one way only: the car never turns round).
+   * Such a route's `n` is how many cars make the run, each in its own time; 1 when absent.
+   */
+  one?: number;
   left?: number;
   da?: number;
   db?: number;
@@ -331,6 +336,7 @@ export function buildLabels(cx: number, cy: number, features: Features, elev: El
       w: r1(trip.w), left: trip.left ? 1 : 0, da: trip.dwellA, db: trip.dwellB,
       pts: trip.path.flatMap(([x, y, t]) => [r5(x - cx), r5(y - cy), t]),
       ...(lift.some((l) => l !== 0) ? { lift } : {}),
+      ...(trip.one ? { one: 1, ...(trip.cars && trip.cars > 1 ? { n: trip.cars } : {}) } : {}),
     };
   });
 

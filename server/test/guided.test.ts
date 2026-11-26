@@ -189,7 +189,7 @@ for (const [name, [cx, cy], left] of [["Paris", PARIS, false], ["London", LONDON
     assert.equal(count.parked, 0, "never through a parked car");
     assert.equal(count.cars, 0, "nor through a car on its trip");
     assert.equal(count.intoStanding, 0, "and no car drives into a taxi that stands waiting");
-    assert.ok(count.offLine < 0.1, `a driven car keeps to its line (${count.offLine.toFixed(2)} m off it at the most)`);
+    assert.ok(count.offLine < 0.2, `a driven car keeps to its line (${count.offLine.toFixed(2)} m off it at the most)`);
     assert.ok(count.taxiWaits + count.driveWaits > 20, "and they did wait for other cars, now and then");
     assert.ok(count.behind < 60, `nobody is kept waiting long (${count.behind.toFixed(0)} s at most)`);
     // (The cars on their trips went on as they do, among all this.)

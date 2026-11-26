@@ -15,8 +15,10 @@ import { BODIES, VEHICLES } from "./liferigs.js";
 import { giveWay, headingAt, joinOf, liftAt, moreSpots, pointAt, prepare, restPose, runPose, setSpots, stopsAlong, THROUGH_DWELL_S, trainPose, tripPose } from "./trafficmotion.js";
 
 const SHOW_M = 220;
+/** Cars on trips this near the player take part in giving way: those that are drawn, and those near enough to matter to them. */
+const GIVE_M = SHOW_M + 160;
 const MAX_PARKED = 40;
-const MAX_TRIPS = 14;
+const MAX_TRIPS = 24;
 const SALT_PAINT = 0x5041494e;
 const TRAIN_SHOW_M = 500;
 const CARRIAGES = 4;
@@ -101,8 +103,12 @@ export class Traffic {
         if (![it.id, it.w, it.da, it.db].every(Number.isFinite) || !Array.isArray(it.pts) || it.pts.length < 6 || !it.pts.every(Number.isFinite)) continue;
         // The path in scene metres: x east, z south, and the seconds since setting off.
         const path = it.pts.map((n, i) => (i % 3 === 0 ? ox + n * S : i % 3 === 1 ? oz + n * S : n));
-        const trip = prepare({ id: it.id >>> 0, w: Math.min(40, Math.max(2.5, it.w)), left: !!it.left, da: Math.max(1, it.da), db: Math.max(1, it.db), path, lift: liftsOf(it) });
-        if (trip.time > 0) trips.push({ trip, wx: chunk.x, wy: chunk.y, ...looks(trip.id), d: 0 });
+        // (`one`: a one-way trip, along a carriageway where traffic goes one way only. It never turns round.)
+        // Such a run is made by `n` cars, each in its own time: the first has the route's identity, the others ones made from it.
+        for (let j = 0; j < (it.one ? Math.min(6, Math.max(1, it.n | 0)) : 1); j++) {
+          const trip = prepare({ id: j === 0 ? it.id >>> 0 : hash32(it.id >>> 0, j), w: Math.min(40, Math.max(2.5, it.w)), left: !!it.left, da: Math.max(1, it.da), db: Math.max(1, it.db), path, lift: liftsOf(it), ...(it.one ? { one: true } : {}) });
+          if (trip.time > 0) trips.push({ trip, wx: chunk.x, wy: chunk.y, ...looks(trip.id), d: 0 });
+        }
       }
       // A train comes with every chunk on its run. Its path is measured from the chunk that sent it.
       const trains = [];
@@ -137,6 +143,10 @@ export class Traffic {
       for (const car of trips) {
         // A trip is never longer than 420 m, so a car that starts further off than that cannot be near.
         car.d = Math.hypot(car.trip.path[0] - position.x, car.trip.path[1] - position.z);
+        // (A one-way trip may be a long one, and its car near though its start is far: so, how near its path comes.)
+        if (car.trip.one && car.d >= SHOW_M + 450) {
+          for (let i = 25; i < car.trip.n; i += 25) car.d = Math.min(car.d, 450 + Math.hypot(car.trip.path[i * 3] - position.x, car.trip.path[i * 3 + 1] - position.z));
+        }
         if (car.d < SHOW_M + 450) this.trips.push(car);
       }
     }
@@ -150,6 +160,7 @@ export class Traffic {
       this.spotsSign = sign;
       const spots = this.parked.map((car) => ({ x: car.x, y: car.z, key: `p${car.id}` }));
       for (const { trip } of this.trips) {
+        if (trip.one) continue; // (it rests at no kerb)
         for (const far of [false, true]) {
           const at = restPose(trip, far);
           spots.push({ x: at.x, y: at.y, key: `${far ? "b" : "a"}${trip.id}` });
@@ -162,7 +173,7 @@ export class Traffic {
       this.spots = spots;
       this.spotsRev++;
     }
-    if (this.states.size > 300) this.states.clear();
+    if (this.states.size > 900) this.states.clear();
   }
 
   /**
@@ -212,6 +223,9 @@ export class Traffic {
     for (const car of this.trips) {
       if (taken?.has(car.trip.id)) continue; // somebody has driven it off: it is theirs, and off its timetable
       let st = this.states.get(car.trip.id);
+      // (Only the ones near enough to be seen, or to matter to one that is: a motorway brings a great many.)
+      const about = tripPose(car.trip, t - (st?.lag ?? 0));
+      if (Math.hypot(about.x - me.x, about.y - me.z) > GIVE_M) continue;
       if (!st) this.states.set(car.trip.id, (st = { lag: 0, yaw: null, tootAt: 0 }));
       car.st = st;
       out.push(car);
@@ -268,7 +282,8 @@ export class Traffic {
     this.hold = giveWay(out, t, dt, { gone, also: inWay }).hold;
     const near = [];
     for (const car of out) {
-      if (!car.rig) continue; // (a guided or a loose car: whoever moves it draws it)
+      if (car.pose.gone) car.st.yaw = null; // (it comes in again facing the way it goes, not the way it was going when it left)
+      if (!car.rig || car.pose.gone) continue; // (a guided or a loose car: whoever moves it draws it; and a one-way trip's car is away between its runs)
       const d = Math.hypot(car.pose.x - me.x, car.pose.y - me.z);
       if (d <= SHOW_M) near.push({ car, st: car.st, pose: car.pose, d });
     }
@@ -283,8 +298,10 @@ export class Traffic {
       const y = ground + pose.lift; // on a bridge, the road is that far above the ground
       // The body swings round to the way it is going, which is what turns it about at each end of a trip.
       st.yaw = st.yaw === null ? want : st.yaw + turn(st.yaw, want) * ease(pose.moving ? 3.5 : 6, dt);
-      if (d < 40) this.rideable.push({ thing: car.trip.id, sp: "car", x: pose.x, z: pose.y, yaw: st.yaw });
-      life.base.compose(this.v.set(pose.x, y + (pose.moving ? Math.abs(Math.sin(t * 9 + car.trip.id)) * 0.02 : 0), pose.y), this.q.setFromEuler(this.euler.set(0, st.yaw, 0)), this.s.set(car.size, car.size, car.size));
+      // (A one-way trip's car comes in and goes out small: it is not to be hopped on while it does.)
+      const size = car.size * Math.max(0.02, pose.fade);
+      if (d < 40 && pose.fade === 1) this.rideable.push({ thing: car.trip.id, sp: "car", x: pose.x, z: pose.y, yaw: st.yaw });
+      life.base.compose(this.v.set(pose.x, y + (pose.moving ? Math.abs(Math.sin(t * 9 + car.trip.id)) * 0.02 : 0), pose.y), this.q.setFromEuler(this.euler.set(0, st.yaw, 0)), this.s.set(size, size, size));
       life.roll = pose.rolled;
       life.put(car.rig, car.coat, counts, null, 0, 0, t, 0);
       shown++;

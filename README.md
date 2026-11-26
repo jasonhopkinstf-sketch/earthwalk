@@ -414,6 +414,9 @@ a taxi or a car driving you to a place, do the same (a "guided car"), and the ot
 wait for a car you drive yourself or have left standing. `-EWTaxi=<place> -EWRide=taxi -EWShotOut`
 calls a taxi, rides it, and takes the test picture the moment it is out round a car at the kerb
 (with a long `-EWShotDelay`); `-EWCarsLog` logs the guided car too.
+Motorways, harbour bridges, tunnels and one-way main streets have cars of their own: one-way trips, whose
+cars drive along with the traffic, are gone at the end of their run and come in again at its start
+(docs/PROTOCOL.md, "Traffic": `one` and `n` of a route). `-EWLiftLog` shows them up on a bridge's deck.
 `server/public/js/taxi.js`; docs/PROTOCOL.md, "Taxis".
 
 Fifty-four kinds of animal now live in the world (`server/src/life.ts` places them,

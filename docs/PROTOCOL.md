@@ -322,7 +322,14 @@ Cars are in the labels too. A `car` item is a parked car: its position is alread
 | `w` | The width in metres of the narrowest road on the way. |
 | `left` | 1 where people drive on the left (`drivesLeft` in `server/src/traffic.ts`: rough boxes round the countries that do). |
 | `da`, `db` | Seconds the car waits at the start and at the far end. |
+| `one` | 1 for a **one-way trip**, along a carriageway where traffic goes one way only (a motorway's, most harbour bridges', a tunnel's, a one-way main street). The car drives the length of `pts` at the road's pace from the first metre to the last, is away for `da` seconds, and comes in again at the start: it never turns round (`db` is nothing, and the period is `da` plus the time the path takes). |
+| `n` | A one-way trip only: how many cars make the run, each in its own time (1 when absent, 6 at most). The first has the route's `id`; car `j` (1, 2...) has `hash32(id, j)`, and with it its own paint, lane and place in the timetable. |
 | `lift` | Only when the trip crosses a bridge or climbs a ramp to one: one number for each point of `pts`, the metres the road's surface is above the terrain there (0 on the ground). The car is drawn at the terrain's height plus this, moving evenly between points as it does along the road. Without it the whole trip is on the ground. |
+
+A one-way trip's car keeps to one line from end to end: the middle of the carriageway, or, where that
+is 6 m wide or more, the middle of one of two lanes (`w / 4` to the right of `pts` for an odd identity,
+to the left for an even one). It is drawn growing to its size over the first 6 m of its run and
+shrinking over the last 6, and not at all while it is away. Its path has a point every 8 m.
 
 The server builds the trips (`server/src/traffic.ts`): a car parked on a street where people live sets
 off away from the way it faces, follows two-way streets (never a one-way street or a roundabout, since
@@ -379,6 +386,23 @@ for line, and `-EWLifeTest` holds the two against each other):
    what stands at the kerbs than it would choose, while the one drawn in at its own kerb stays as it is
    until the other has gone by (it would itself be let go 7 s later). Where the street has the room,
    that is a squeeze past; where it has not, one goes through the other, so nothing stands for ever.
+
+**In a line of cars** (as on a one-way carriageway, where they all go at the road's pace): of two going
+the same way the one behind waits and the one in front never does; a car in front that holds back for a
+moment is followed, waited for only when the car behind is close upon it (its first look, 0.6 s on), not
+from as far off as it looks; and two that are too near each other, or inside each other, going the same
+way (as when a game first comes to look) are parted by the one behind holding back.
+
+**One-way trips** take their turn with the rest, with these differences. Away between runs, a car stands
+for nothing and nobody waits for it; but it waits where it is, out of sight, until its way in is clear
+(of two due in at the same spot, the one with the larger `id` waits). It has no kerb to rest at, so no
+kerb spots of its own, and at the end of its run it is gone, not standing there. On the road it does not
+hurry to make up time (it would only run into the car in front again): it sheds what it is behind, three
+seconds in each, while it is away, until two seconds before it comes in. What it was behind as it came in
+does not count against the 90 s it may wait on the road.
+
+Only the trips whose cars are within 380 m of the player take part in a client's giving way (those it
+draws, within 220 m, and those near enough to matter to them), and it draws at most 24 of them on the move.
 
 **Cars that keep no timetable** take part too (`trafficmotion.js`, "a guided car"):
 

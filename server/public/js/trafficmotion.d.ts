@@ -1,9 +1,9 @@
 // Types for trafficmotion.js, so the server's tests can check the rule the browser runs.
-export interface TripInput { id: number; w: number; left: boolean; da: number; db: number; path: number[]; lift?: number[] | null; laned?: boolean; room?: number }
-export interface PreparedTrip extends TripInput { n: number; dist: Float64Array; time: number; length: number; period: number }
-export interface CarPose { x: number; y: number; yaw: number; moving: boolean; leg: number; pace: number; inLane: boolean; lift: number; rolled: number; out: boolean; over: boolean }
+export interface TripInput { id: number; w: number; left: boolean; da: number; db: number; path: number[]; lift?: number[] | null; laned?: boolean; room?: number; one?: boolean }
+export interface PreparedTrip extends TripInput { n: number; dist: Float64Array; time: number; length: number; period: number; shift: number }
+export interface CarPose { x: number; y: number; yaw: number; moving: boolean; leg: number; pace: number; inLane: boolean; lift: number; rolled: number; out: boolean; over: boolean; gone: boolean; fade: number; until?: number }
 export interface KerbSpot { x: number; y: number; key: string }
-export interface CarState { lag: number; rate?: number; tuck?: number; tight?: number; blocked?: boolean; byCar?: boolean; stuck?: number; ghost?: number }
+export interface CarState { lag: number; rate?: number; tuck?: number; tight?: number; from?: number; blocked?: boolean; byCar?: boolean; stuck?: number; ghost?: number }
 export interface CarBox { x: number; y: number; fx: number; fy: number }
 /** A guided car: how far down its way it is, how fast it goes when nothing holds it, and where it really is when that is not quite on its way. */
 export interface Guided { along: number; pace: number; at?: { x: number; y: number; yaw: number } }
@@ -39,6 +39,9 @@ export function restPose(trip: PreparedTrip, far: boolean): CarPose;
 export function boxesMeet(a: CarBox, b: CarBox, long?: number, wide?: number): boolean;
 export function giveWay(cars: (GivingCar | LooseCar)[], t: number, dt: number, how?: { gone?: (key: string) => boolean; also?: (car: GivingCar) => boolean }): { hold: (key: string) => number };
 export const KERB_IN: number;
+export const ONE_TWO_LANES_M: number;
+export const FADE_M: number;
+export const ONE_SETTLE_S: number;
 export const EASE_M: number;
 export const TURN_M: number;
 export interface TrainPose { along: number; back: boolean; moving: boolean; leg: number; stood: number }

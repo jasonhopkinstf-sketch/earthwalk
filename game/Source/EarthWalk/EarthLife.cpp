@@ -33,7 +33,7 @@ namespace
 	// Vehicles: the same numbers as traffic.js, seen a little further.
 	constexpr double ShowCarsM = 300.0;
 	constexpr int32 MaxParked = 40;
-	constexpr int32 MaxTrips = 14;
+	constexpr int32 MaxTrips = 24;
 	constexpr uint32 SaltPaint = 0x5041494e;
 	constexpr double TrainShowM = 500.0;
 	constexpr int32 Carriages = 4;
@@ -281,8 +281,25 @@ void AEarthLife::AddChunk(FIntPoint Key, const TArray<TSharedPtr<FJsonValue>>& I
 			Car.Trip.Da = FMath::Max(1.0, Car.Trip.Da);
 			Car.Trip.Db = FMath::Max(1.0, Car.Trip.Db);
 			ReadLift(Json, Car.Trip.Path.Num() / 3, Car.Trip.Lift);
+			// (`one`: a one-way trip, along a carriageway where traffic goes one way only. It never turns round.)
+			double One = 0.0;
+			Car.Trip.bOne = Json.TryGetNumberField(TEXT("one"), One) && One != 0.0;
 			EarthLife::Prepare(Car.Trip);
 			Car.Looks = LooksOf(Identity);
+			// Such a run is made by `n` cars, each in its own time: the first has the route's identity, the others ones made from it.
+			double Many = 1.0;
+			const int32 CarsOnRun = Car.Trip.bOne && Json.TryGetNumberField(TEXT("n"), Many) ? FMath::Clamp(static_cast<int32>(Many), 1, 6) : 1;
+			for (int32 J = 1; J < CarsOnRun; ++J)
+			{
+				FCar Other = Car;
+				Other.Trip.Id = EarthLife::Hash32(Identity, static_cast<uint32>(J));
+				EarthLife::Prepare(Other.Trip);
+				Other.Looks = LooksOf(Other.Trip.Id);
+				if (Other.Trip.Time > 0.0 && Other.Looks.Rig)
+				{
+					Chunk.Trips.Add(MoveTemp(Other));
+				}
+			}
 			if (Car.Trip.Time > 0.0 && Car.Looks.Rig)
 			{
 				Chunk.Trips.Add(MoveTemp(Car));
@@ -500,8 +517,17 @@ void AEarthLife::Sync(const FVector2D& Me)
 		}
 		for (const FCar& Car : Pair.Value.Trips)
 		{
-			// A trip is never longer than 420 m, so a car that starts further off than that cannot be near.
-			if (FVector2D::Distance(FVector2D(Car.Trip.Path[0], Car.Trip.Path[1]), Me) < ShowCarsM + 450.0)
+			// A car that starts far off is not near, as trips go. (But a one-way trip may be a long one, and its car
+			// near though its start is far: so, how near its path comes.)
+			double Off = FVector2D::Distance(FVector2D(Car.Trip.Path[0], Car.Trip.Path[1]), Me);
+			if (Car.Trip.bOne && Off >= ShowCarsM + 450.0)
+			{
+				for (int32 i = 25; i < Car.Trip.N; i += 25)
+				{
+					Off = FMath::Min(Off, 450.0 + FVector2D::Distance(FVector2D(Car.Trip.Path[i * 3], Car.Trip.Path[i * 3 + 1]), Me));
+				}
+			}
+			if (Off < ShowCarsM + 450.0)
 			{
 				Trips.Add(&Car);
 			}
@@ -559,6 +585,10 @@ void AEarthLife::Sync(const FVector2D& Me)
 		}
 		for (const FCar* Car : Trips)
 		{
+			if (Car->Trip.bOne)
+			{
+				continue; // (it rests at no kerb)
+			}
 			for (const bool bFar : { false, true })
 			{
 				const EarthLife::FTripPose At = EarthLife::RestPose(Car->Trip, bFar);
@@ -578,7 +608,7 @@ void AEarthLife::Sync(const FVector2D& Me)
 	{
 		States.Reset();
 	}
-	if (CarStates.Num() > 300)
+	if (CarStates.Num() > 900)
 	{
 		CarStates.Reset();
 	}
@@ -1055,6 +1085,13 @@ void AEarthLife::DrawTraffic(const AEarthWorld* World, double Dt, double T, cons
 	{
 		if (!Taken.Contains(Car->Trip.Id)) // (somebody has driven it off: it is theirs, and off its timetable)
 		{
+			// (Only the ones near enough to be seen, or to matter to one that is: a motorway brings a great many.)
+			const FCarState* Had = CarStates.Find(Car->Trip.Id);
+			const EarthLife::FTripPose About = EarthLife::TripPose(Car->Trip, T - (Had ? Had->Give.Lag : 0.0));
+			if (std::hypot(About.X - Me.X, About.Y - Me.Y) > ShowCarsM + 160.0)
+			{
+				continue;
+			}
 			CarStates.FindOrAdd(Car->Trip.Id);
 			OnTrips.Add(Car);
 		}
@@ -1207,6 +1244,12 @@ void AEarthLife::DrawTraffic(const AEarthWorld* World, double Dt, double T, cons
 	for (int32 i = 0; i < OnTrips.Num(); ++i)
 	{
 		const EarthLife::FTripPose& Pose = Giving[i].Pose;
+		if (Pose.bGone)
+		{
+			// A one-way trip's car, away between its runs: it comes in again facing the way it goes, not the way it was going when it left.
+			CarStates.FindChecked(OnTrips[i]->Trip.Id).bYawSet = false;
+			continue;
+		}
 		const double D = std::hypot(Pose.X - Me.X, Pose.Y - Me.Y);
 		if (D <= ShowCarsM)
 		{
@@ -1260,7 +1303,8 @@ void AEarthLife::DrawTraffic(const AEarthWorld* World, double Dt, double T, cons
 		// The body swings round to the way it is going, which is what turns it about at each end of a trip.
 		St.Yaw = !St.bYawSet ? Want : St.Yaw + TurnTo(St.Yaw, Want) * Ease(Pose.bMoving ? 3.5 : 6.0, Dt);
 		St.bYawSet = true;
-		if (Entry.D < 40.0)
+		// (A one-way trip's car comes in and goes out small: it is not to be hopped on while it does.)
+		if (Entry.D < 40.0 && Pose.Fade == 1.0)
 		{
 			CanRide(Id, TEXT("car"), Pose.X, Pose.Y, St.Yaw, 0);
 		}
@@ -1268,7 +1312,7 @@ void AEarthLife::DrawTraffic(const AEarthWorld* World, double Dt, double T, cons
 		FBase Base;
 		Base.Position = Engine(Pose.X, Y + RoadLiftM + (Pose.bMoving ? FMath::Abs(std::sin(T * 9.0 + Id)) * 0.02 : 0.0), Pose.Y);
 		Base.Rotation = EarthRigs::Turned(0.0, St.Yaw, 0.0);
-		Base.Size = Entry.Car->Looks.Size;
+		Base.Size = Entry.Car->Looks.Size * FMath::Max(0.02, Pose.Fade);
 		Base.Rolled = Pose.Rolled;
 		Put(Rig, Rig.PaletteA[Entry.Car->Looks.Coat], Rig.PaletteB[Entry.Car->Looks.Coat], Base, AtRest, T);
 	}

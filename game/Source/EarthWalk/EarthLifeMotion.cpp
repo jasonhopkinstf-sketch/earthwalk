@@ -335,7 +335,9 @@ void EarthLife::Prepare(FTrip& Trip)
 	}
 	Trip.Time = Trip.N > 0 ? Trip.Path[(Trip.N - 1) * 3 + 2] : 0.0;
 	Trip.Length = Trip.N > 0 ? Trip.Dist[Trip.N - 1] : 0.0;
-	Trip.Period = Trip.Da + Trip.Db + 2.0 * Trip.Time;
+	Trip.Period = Trip.bOne ? Trip.Da + Trip.Time : Trip.Da + Trip.Db + 2.0 * Trip.Time;
+	// (Shift: how far to the right of the path the line it keeps to is. Nothing, but in a lane of a one-way carriageway.)
+	Trip.Shift = Trip.bOne && Trip.W >= OneTwoLanesM ? ((Trip.Id % 2 ? 1.0 : -1.0) * Trip.W) / 4.0 : 0.0;
 }
 
 double EarthLife::LiftAt(const FTrip& Trip, double D)
@@ -590,7 +592,7 @@ namespace
 			const FAlong At = AlongOf(Trip, S.X, S.Y);
 			// Beside the road, not past an end of it, and not in the middle of it either. (A guided car's path is its
 			// lane, not the middle of the road: a car standing right on that is one to go round like any other.)
-			if ((!Trip.bLaned && FMath::Abs(At.Aside) < 0.6) || FMath::Abs(At.Aside) > 7.0 || At.D > FMath::Abs(At.Aside) + 0.5)
+			if ((!Trip.bLaned && !Trip.bOne && FMath::Abs(At.Aside) < 0.6) || FMath::Abs(At.Aside) > 7.0 || At.D > FMath::Abs(At.Aside) + 0.5)
 			{
 				continue;
 			}
@@ -619,7 +621,26 @@ EarthLife::FTripPose PoseWith(const EarthLife::FTrip& Trip, double T, const TFun
 {
 	int32 Leg;
 	double At; // seconds along the path
-	Timetable(Trip, SaltTrip, T, Leg, At);
+	double Tau = 0.0;
+	Timetable(Trip, SaltTrip, T, Leg, At, &Tau);
+	if (Trip.bOne)
+	{
+		// One way: it drives the length of its path, is away, and comes in again at the start.
+		if (Tau < Trip.Time)
+		{
+			return PoseOf(Trip, 1, Tau, Hold, 0.0, Tight);
+		}
+		EarthLife::FTripPose Away = PoseOf(Trip, 1, 0.0, Hold, 0.0, Tight);
+		Away.bMoving = false;
+		Away.Leg = 0;
+		Away.Pace = 0.0;
+		Away.bInLane = false;
+		Away.bOut = false;
+		Away.bGone = true;
+		Away.Fade = 0.0;
+		Away.Until = Trip.Period - Tau;
+		return Away;
+	}
 	return PoseOf(Trip, Leg, At, Hold, Tuck, Tight);
 }
 
@@ -648,9 +669,12 @@ EarthLife::FTripPose PoseOf(const EarthLife::FTrip& Trip, int32 Leg, double At, 
 	const double Driven = bBack ? Trip.Length - Along : Along;
 	// (A guided car's path is its lane already: it keeps to the path itself, from one end to the other, and its
 	// kerb is as far beyond that as the road has room.)
-	const double Kerb = Trip.bLaned ? Trip.Room : FMath::Max(0.6, Trip.W / 2.0 - KerbIn);
-	const double Lane = Trip.bLaned ? 0.0 : FMath::Min(Trip.W / 4.0, Kerb);
-	const double Hand = Trip.bLeft ? -1.0 : 1.0;
+	// A one-way trip keeps to one line too, the middle of its carriageway or of a lane of it (Shift).
+	const bool bFixed = Trip.bLaned || Trip.bOne;
+	const double Kerb = Trip.bLaned ? Trip.Room : Trip.bOne ? 0.0 : FMath::Max(0.6, Trip.W / 2.0 - KerbIn);
+	const double Lane = bFixed ? 0.0 : FMath::Min(Trip.W / 4.0, Kerb);
+	const double Shift = Trip.Shift;
+	const double Hand = Shift > 0.0 ? 1.0 : Shift < 0.0 ? -1.0 : Trip.bLeft ? -1.0 : 1.0;
 	const double G0 = Smooth(FMath::Min(1.0, Driven / EaseM));
 	const double G1 = Smooth(FMath::Min(1.0, (Trip.Length - Driven) / EaseM));
 	// Its own side of the road, as the path sees it: to the right of the way out, or to the left.
@@ -662,7 +686,7 @@ EarthLife::FTripPose PoseOf(const EarthLife::FTrip& Trip, int32 Leg, double At, 
 		const double D = FMath::Min(Trip.Length, FMath::Max(0.0, Dr));
 		const double E0 = Smooth(FMath::Min(1.0, D / EaseM));
 		const double E1 = Smooth(FMath::Min(1.0, (Trip.Length - D) / EaseM));
-		const double Eased = Trip.bLaned ? 0.0 : (Lane * E0 - Kerb * (1.0 - E0)) * E1 + Kerb * (1.0 - E1);
+		const double Eased = bFixed ? 0.0 : (Lane * E0 - Kerb * (1.0 - E0)) * E1 + Kerb * (1.0 - E1);
 		const double Own = Tuck > 0.0 ? Eased + (Kerb - Eased) * Tuck * E0 : Eased;
 		if (!bSpots)
 		{
@@ -670,7 +694,7 @@ EarthLife::FTripPose PoseOf(const EarthLife::FTrip& Trip, int32 Leg, double At, 
 		}
 		// Cars at the kerb: it keeps clear of each one it is beside, steering out before it and back in after.
 		const double Here = bBack ? Trip.Length - D : D;
-		const double Free = Trip.bLaned ? 1.0 : Smooth(FMath::Min(1.0, FMath::Min(D, Trip.Length - D) / EndFreeM));
+		const double Free = bFixed ? 1.0 : Smooth(FMath::Min(1.0, FMath::Min(D, Trip.Length - D) / EndFreeM));
 		double Most = TNumericLimits<double>::Max();     // the furthest towards its own kerb it may be
 		double Least = -TNumericLimits<double>::Max();   // and the furthest towards the other
 		for (const FKerbSpot& S : Trip.Spots)
@@ -687,8 +711,8 @@ EarthLife::FTripPose PoseOf(const EarthLife::FTrip& Trip, int32 Leg, double At, 
 			}
 			const double Weight = (Gap <= AbeamM ? 1.0 : 1.0 - Smooth((Gap - AbeamM) / SwerveM)) * FMath::Min(1.0, Counts) * Free;
 			// (It moves over from where it would have been, no further than it must: so it steers gently.)
-			const double K = S.Aside * Mine; // how far towards the car's own kerb it stands
-			if (K > (Trip.bLaned ? -0.6 : 0.0))
+			const double K = (S.Aside - Shift) * Mine; // how far towards the car's own kerb it stands, from the line the car keeps to
+			if (K > (bFixed ? -0.6 : 0.0))
 			{
 				const double Room = K - CarWide - Air;
 				if (Room < Own)
@@ -709,7 +733,7 @@ EarthLife::FTripPose PoseOf(const EarthLife::FTrip& Trip, int32 Leg, double At, 
 		return Most < Least ? (Most + Least) / 2.0 : FMath::Min(Most, FMath::Max(Least, Own));
 	};
 	const double OwnNow = OwnAt(Driven);
-	const double Over = OwnNow * Hand;
+	const double Over = OwnNow * Hand + Shift;
 	// It points a little the way it is steering, as it pulls out, pulls in and goes round a car at the kerb:
 	// half the turn its path makes, so that its corners do not swing into what it is passing.
 	const double Lean = bSpots || G0 < 1.0 || G1 < 1.0
@@ -727,6 +751,7 @@ EarthLife::FTripPose PoseOf(const EarthLife::FTrip& Trip, int32 Leg, double At, 
 	Out.Lift = LiftAt(Trip, Along);
 	Out.Rolled = Driven;
 	Out.bOver = Lane - OwnNow > 0.3;
+	Out.Fade = Trip.bOne ? Smooth(FMath::Min3(1.0, Driven / FadeM, (Trip.Length - Driven) / FadeM)) : 1.0;
 	Out.bOut = Out.bMoving && G0 == 1.0 && G1 == 1.0 && Lane - OwnNow > 0.3 && !(Tuck > 0.0);
 	return Out;
 }
@@ -776,6 +801,10 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 			continue;
 		}
 		C.Id = C.Trip->Id;
+		if (C.Trip->bOne)
+		{
+			continue; // (a one-way trip has no kerb to rest at)
+		}
 		const FTripPose Raw = TripPose(*C.Trip, T - C.St->Lag, Nothing);
 		const double Left = 1.0 - Smooth(FMath::Min(1.0, Raw.Rolled / EaseM));
 		const double Come = 1.0 - Smooth(FMath::Min(1.0, (C.Trip->Length - Raw.Rolled) / EaseM));
@@ -799,6 +828,7 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 	{
 		C.Waits = 0; // 2: for something it is about to run into; 1: for a car coming the other way through a narrow stretch ahead
 		C.bJam = false;
+		C.bHidden = false;
 		if (C.bLoose)
 		{
 			// Where it is, and where it will be if it keeps straight on as it is going.
@@ -854,6 +884,9 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 				C.bGoing = true;
 			}
 		}
+		// A one-way trip's car that is away between runs: nobody waits for it, but it waits where it is, out of
+		// sight, until there is room for it to come in.
+		C.bHidden = C.Pose.bGone;
 		// Who gives way to whom when two would meet: a car pulling out waits for one in its lane, and a car in its
 		// lane for one that is already out round a parked car or pulling in.
 		const double ToGo = C.Trip->Length - C.Pose.Rolled;
@@ -866,6 +899,10 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 	const auto WouldHit = [](const FGivingCar& A, const FGivingCar& B)
 	{
 		const bool bStill = B.St->bBlocked;
+		// A car in front going the same way, holding back for a moment, is followed: it is waited for when A is close
+		// upon it (the first look), not from as far off as A looks. Else every such moment runs back down a line of
+		// cars, each stopping for the one in front.
+		const bool bFollows = bStill && A.Box.Fx * B.Box.Fx + A.Box.Fy * B.Box.Fy > 0.7 && (B.Box.X - A.Box.X) * A.Box.Fx + (B.Box.Y - A.Box.Y) * A.Box.Fy > 0.0;
 		for (int32 i = 0; i < NumLooks; ++i)
 		{
 			if (!A.bAhead[i])
@@ -876,7 +913,7 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 			const bool bFar = i >= NumNear;
 			if (bStill)
 			{
-				if (!bFar && BoxesMeet(Ours, B.Box))
+				if (!bFar && (!bFollows || i == 0) && BoxesMeet(Ours, B.Box))
 				{
 					return 2;
 				}
@@ -884,11 +921,18 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 			}
 			for (int32 j = i - 1; j <= i + 1; ++j)
 			{
-				if (j >= NumLooks)
+				// (The looks either side are 0.6 s off, which covers what falls between two looks. But past the last near
+				// look the next is 1.2 s on: against that one a car would seem to run into whoever follows it 20 m behind.)
+				if (j >= NumLooks || (!bFar && j >= NumNear))
 				{
 					continue;
 				}
-				// Where B will be then: or, if its timetable has it at rest by then, where it was last on the move.
+				// Where B will be then: or, if its timetable has it at rest by then, where it was last on the move. But a
+				// one-way trip's car is not at rest at the end of its run: it is gone, and stands in nobody's way.
+				if (j >= 0 && !B.bAhead[j] && B.Trip && B.Trip->bOne)
+				{
+					continue;
+				}
 				const FCarBox* Theirs = &B.Box;
 				for (int32 k = j; k >= 0; --k)
 				{
@@ -924,12 +968,40 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 			{
 				continue;
 			}
+			if (A.bHidden && B.bHidden)
+			{
+				// Both away, and due in at much the same place and moment (two cars of one run): they take turns, the one
+				// with the larger number waiting where it is.
+				if (WouldHit(A, B) || WouldHit(B, A))
+				{
+					(A.Id > B.Id ? A : B).Waits = 2;
+				}
+				continue;
+			}
 			const double Rx = B.Box.X - A.Box.X, Ry = B.Box.Y - A.Box.Y;
 			if (Rx * Rx + Ry * Ry > 150.0 * 150.0)
 			{
 				continue;
 			}
-			if (BoxesMeet(A.Box, B.Box))
+			const bool bMeet = BoxesMeet(A.Box, B.Box);
+			if (bMeet && (A.bHidden || B.bHidden))
+			{
+				(A.bHidden ? A : B).Waits = 2; // (something is where it would come in)
+				continue;
+			}
+			if (bMeet && A.Box.Fx * B.Box.Fx + A.Box.Fy * B.Box.Fy > 0.7)
+			{
+				// Too near each other, or inside each other, and going the same way (two that began the moment this game
+				// came to look, or one that pulled out beside the other): the one behind holds back until they are apart.
+				const double BAhead = Rx * A.Box.Fx + Ry * A.Box.Fy;
+				FGivingCar& Rear = BAhead > 0.0 || (BAhead == 0.0 && A.Id > B.Id) ? A : B;
+				if (!Rear.bLoose)
+				{
+					Rear.Waits = 2;
+				}
+				continue;
+			}
+			if (bMeet)
 			{
 				// Side by side already, or inside each other: nothing is gained by holding them there. But one that
 				// stands drawn in to let the other squeeze by stays as it is until the other has gone by.
@@ -945,8 +1017,8 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 				}
 				continue;
 			}
-			const int32 Ab = A.bLoose || T < A.St->Ghost ? 0 : WouldHit(A, B);
-			const int32 Ba = B.bLoose || T < B.St->Ghost ? 0 : WouldHit(B, A);
+			const int32 Ab = A.bLoose || B.bHidden || T < A.St->Ghost ? 0 : WouldHit(A, B);
+			const int32 Ba = B.bLoose || A.bHidden || T < B.St->Ghost ? 0 : WouldHit(B, A);
 			if (!Ab && !Ba)
 			{
 				continue;
@@ -962,9 +1034,22 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 			}
 			if (Ab && Ba)
 			{
-				// Each would run into the other. If one is standing already, the other cannot go through it, so both
-				// stand: a jam, once both have. Otherwise the one behind waits; and of two that face each other, the
-				// one of lower rank.
+				// Each would run into the other. One behind the other, going the same way: the one behind waits, and the
+				// one in front goes on (in a line of cars each is where the one in front was a moment ago, which is no
+				// reason for the front one to stop). Else, if one is standing already, the other cannot go through it,
+				// so both stand: a jam, once both have. Otherwise, of two that face each other, the one of lower rank.
+				if (bABehind || bBBehind)
+				{
+					if (bABehind)
+					{
+						A.Waits = FMath::Max(A.Waits, Ab);
+					}
+					else
+					{
+						B.Waits = FMath::Max(B.Waits, Ba);
+					}
+					continue;
+				}
 				if (A.St->bBlocked || B.St->bBlocked)
 				{
 					if (A.St->bBlocked && B.St->bBlocked && Ab == 2 && Ba == 2)
@@ -975,7 +1060,7 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 					B.Waits = FMath::Max(B.Waits, Ba);
 					continue;
 				}
-				const bool bAWaits = bABehind ? true : bBBehind ? false : A.Rank != B.Rank ? A.Rank < B.Rank : A.Id > B.Id;
+				const bool bAWaits = A.Rank != B.Rank ? A.Rank < B.Rank : A.Id > B.Id;
 				if (bAWaits)
 				{
 					A.Waits = FMath::Max(A.Waits, Ab);
@@ -1016,11 +1101,27 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 		// itself, it goes on until it is back in its lane, and waits there.
 		const bool bByCar = C.Waits == 2 || (C.Waits == 1 && !C.Pose.bOut);
 		// (A car that has fallen as far behind as it may stops waiting, and drives on.)
-		const bool bBlocked = (bByCar || Also(C)) && St.Lag < LagMostS;
+		// (A one-way trip's car may wait as long as it must while it is away, out of sight; and what it was behind as
+		// it came in does not count against what it may wait on the road.)
+		const double Most = C.Trip->bOne ? (C.bHidden ? TNumericLimits<double>::Max() : LagMostS + St.From) : LagMostS;
+		const bool bBlocked = (bByCar || Also(C)) && St.Lag < Most;
 		// Held back, its clock stops; free again, it makes the time up: gently on the road, at once while it stands at a kerb.
-		const double Want = bBlocked ? 1.0 : bByCar || St.Lag <= 0.0 ? 0.0 : C.Pose.bMoving ? -0.3 : -1.0;
+		// (A one-way trip has no timetable anybody else keeps: on the road it does not hurry to make time up, which
+		// would only run it into the car in front again; it sheds what it is behind while it is away between runs.)
+		const double Want = bBlocked ? 1.0 : bByCar || St.Lag <= 0.0 || C.Trip->bOne ? 0.0 : C.Pose.bMoving ? -0.3 : -1.0;
 		St.Rate += (Want - St.Rate) * Ease;
-		St.Lag = FMath::Min(LagMostS, FMath::Max(0.0, St.Lag + St.Rate * Dt));
+		// Away between runs there is nothing to slow down gently: a car that must wait to come in waits at once. And
+		// there it sheds what it is behind, three seconds in each: but not in its last moments away, when the others
+		// (and it) reckon with when it will come in.
+		if (C.bHidden)
+		{
+			St.Rate = bBlocked ? 1.0 : St.Lag > 0.0 && C.Pose.Until > OneSettleS ? -3.0 : 0.0;
+		}
+		St.Lag = FMath::Min(Most, FMath::Max(0.0, St.Lag + St.Rate * Dt));
+		if (C.bHidden)
+		{
+			St.From = St.Lag;
+		}
 		if (St.Lag == 0.0 && St.Rate < 0.0)
 		{
 			St.Rate = 0.0;
@@ -1082,6 +1183,7 @@ namespace
 		Trip.bLeft = Json.GetBoolField(TEXT("left"));
 		Trip.Da = Json.GetNumberField(TEXT("da"));
 		Trip.Db = Json.GetNumberField(TEXT("db"));
+		Json.TryGetBoolField(TEXT("one"), Trip.bOne);
 		for (const TSharedPtr<FJsonValue>& Value : Json.GetArrayField(TEXT("path")))
 		{
 			Trip.Path.Add(Value->AsNumber());
@@ -1100,7 +1202,7 @@ bool EarthLife::RunSelfTest(const FString& JsonFile)
 		UE_LOG(LogTemp, Error, TEXT("EarthWalk: life test: cannot read %s"), *JsonFile);
 		return false;
 	}
-	FTally Hashes, Creatures, Calls, Cars, Trains, Kerbs, Giving, Guided, GivingGuided;
+	FTally Hashes, Creatures, Calls, Cars, Trains, Kerbs, Giving, Guided, GivingGuided, OneWay, GivingOne;
 
 	for (const TSharedPtr<FJsonValue>& Value : Root->GetArrayField(TEXT("hashes")))
 	{
@@ -1386,6 +1488,88 @@ bool EarthLife::RunSelfTest(const FString& JsonFile)
 			}
 			GivingGuided.Same(Next2 == Rows2.Num());
 		}
+
+		// ---- a one-way carriageway: cars that drive along it, are gone, and come in again; and a street car crossing it
+		const TSharedPtr<FJsonObject>* OneJson = nullptr;
+		if (Kerb.TryGetObjectField(TEXT("oneway"), OneJson) && OneJson && OneJson->IsValid())
+		{
+			const FJsonObject& Told = **OneJson;
+			TArray<FTrip> Runs;
+			for (const TSharedPtr<FJsonValue>& Value : Told.GetArrayField(TEXT("trips")))
+			{
+				Runs.Add(ReadTrip(*Value->AsObject()));
+			}
+			TArray<FSpotAt> AtEdge;
+			for (const TSharedPtr<FJsonValue>& Value : Told.GetArrayField(TEXT("parked")))
+			{
+				const FJsonObject& Row = *Value->AsObject();
+				AtEdge.Add({ Row.GetNumberField(TEXT("x")), Row.GetNumberField(TEXT("y")), ParkedKey(static_cast<uint32>(Row.GetNumberField(TEXT("id")))) });
+			}
+			const TArray<TSharedPtr<FJsonValue>>& RunSpots = Told.GetArrayField(TEXT("spots"));
+			for (int32 n = 0; n < Runs.Num(); ++n)
+			{
+				OneWay.Same(Runs[n].bOne);
+				SetSpots(Runs[n], AtEdge);
+				const TArray<TSharedPtr<FJsonValue>>& Theirs = RunSpots[n]->AsArray();
+				OneWay.Same(Theirs.Num() == Runs[n].Spots.Num());
+				for (int32 k = 0; k < FMath::Min(Theirs.Num(), Runs[n].Spots.Num()); ++k)
+				{
+					OneWay.Near(Runs[n].Spots[k].Along, Theirs[k]->AsObject()->GetNumberField(TEXT("along")), TEXT("spot along"));
+					OneWay.Near(Runs[n].Spots[k].Aside, Theirs[k]->AsObject()->GetNumberField(TEXT("aside")), TEXT("spot aside"));
+				}
+			}
+			for (const TSharedPtr<FJsonValue>& Value : Told.GetArrayField(TEXT("poses")))
+			{
+				const FJsonObject& Row = *Value->AsObject();
+				const FTripPose Pose = TripPose(Runs[static_cast<int32>(Row.GetNumberField(TEXT("trip")))], Row.GetNumberField(TEXT("t")));
+				OneWay.Same(Pose.bGone == Row.GetBoolField(TEXT("gone")));
+				OneWay.Same(Pose.bMoving == Row.GetBoolField(TEXT("moving")));
+				OneWay.Same(Pose.bOver == Row.GetBoolField(TEXT("over")));
+				OneWay.Near(Pose.X, Row.GetNumberField(TEXT("x")), TEXT("x"));
+				OneWay.Near(Pose.Y, Row.GetNumberField(TEXT("y")), TEXT("y"));
+				OneWay.NearAngle(Pose.Yaw, Row.GetNumberField(TEXT("yaw")), TEXT("yaw"));
+				OneWay.Near(Pose.Fade, Row.GetNumberField(TEXT("fade")), TEXT("fade"));
+				OneWay.Near(Pose.Until, Row.GetNumberField(TEXT("until")), TEXT("until"));
+				OneWay.Near(Pose.Rolled, Row.GetNumberField(TEXT("rolled")), TEXT("rolled"));
+			}
+			Runs.Add(ReadTrip(*Told.GetObjectField(TEXT("cross"))));
+			SetSpots(Runs.Last(), TArray<FSpotAt>());
+			const FJsonObject& GiveOne = *Told.GetObjectField(TEXT("give"));
+			const double Start3 = GiveOne.GetNumberField(TEXT("t0")), Step3 = GiveOne.GetNumberField(TEXT("dt"));
+			const int32 Steps3 = static_cast<int32>(GiveOne.GetNumberField(TEXT("steps"))), Every3 = static_cast<int32>(GiveOne.GetNumberField(TEXT("every")));
+			TArray<FGiveState> States3;
+			States3.SetNum(Runs.Num());
+			TArray<FGivingCar> Going3;
+			Going3.SetNum(Runs.Num());
+			for (int32 n = 0; n < Runs.Num(); ++n)
+			{
+				Going3[n].Trip = &Runs[n];
+				Going3[n].St = &States3[n];
+			}
+			const TArray<TSharedPtr<FJsonValue>>& Rows3 = GiveOne.GetArrayField(TEXT("rows"));
+			int32 Next3 = 0;
+			for (int32 i = 1; i <= Steps3; ++i)
+			{
+				GiveWay(Going3, Start3 + i * Step3, Step3, [](uint64 Key) { return (Key >> 32) == 1 && static_cast<uint32>(Key) == 22; }, [](const FGivingCar&) { return false; });
+				if (i % Every3 != 0)
+				{
+					continue;
+				}
+				for (int32 n = 0; n < Runs.Num() && Next3 < Rows3.Num(); ++n, ++Next3)
+				{
+					const FJsonObject& Row = *Rows3[Next3]->AsObject();
+					GivingOne.Same(static_cast<int32>(Row.GetNumberField(TEXT("step"))) == i && static_cast<int32>(Row.GetNumberField(TEXT("car"))) == n);
+					GivingOne.Same(States3[n].bBlocked == Row.GetBoolField(TEXT("blocked")));
+					GivingOne.Same(Going3[n].Pose.bGone == Row.GetBoolField(TEXT("gone")));
+					GivingOne.Near(Going3[n].Pose.X, Row.GetNumberField(TEXT("x")), TEXT("x"));
+					GivingOne.Near(Going3[n].Pose.Y, Row.GetNumberField(TEXT("y")), TEXT("y"));
+					GivingOne.NearAngle(Going3[n].Pose.Yaw, Row.GetNumberField(TEXT("yaw")), TEXT("yaw"));
+					GivingOne.Near(States3[n].Lag, Row.GetNumberField(TEXT("lag")), TEXT("lag"));
+					GivingOne.Near(States3[n].Rate, Row.GetNumberField(TEXT("rate")), TEXT("rate"));
+				}
+			}
+			GivingOne.Same(Next3 == Rows3.Num());
+		}
 	}
 
 	const auto Report = [](const TCHAR* What, const FTally& Tally)
@@ -1407,7 +1591,9 @@ bool EarthLife::RunSelfTest(const FString& JsonFile)
 	const bool bGiving = Report(TEXT("cars giving way"), Giving);
 	const bool bGuided = Report(TEXT("a guided car"), Guided);
 	const bool bGivingGuided = Report(TEXT("a guided car giving way"), GivingGuided);
-	const bool bOk = bHashes && bCreatures && bCalls && bCars && bTrains && bKerbs && bGiving && bGuided && bGivingGuided;
+	const bool bOneWay = Report(TEXT("one-way trips"), OneWay);
+	const bool bGivingOne = Report(TEXT("one-way trips giving way"), GivingOne);
+	const bool bOk = bHashes && bCreatures && bCalls && bCars && bTrains && bKerbs && bGiving && bGuided && bGivingGuided && bOneWay && bGivingOne;
 	UE_LOG(LogTemp, Display, TEXT("EarthWalk: life test: %s"), bOk ? TEXT("PASSED, the same answers as the browser") : TEXT("FAILED"));
 	return bOk;
 }

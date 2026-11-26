@@ -112,7 +112,19 @@ namespace EarthLife
 		 */
 		bool bLaned = false;
 		double Room = 0.0;
+		/**
+		 * A one-way trip (trafficmotion.js, under that name): along a carriageway where traffic goes one way only. The
+		 * car drives the length of Path, is away for Da seconds, and comes in again at the start. Shift (Prepare): how
+		 * far to the right of the path the line it keeps to is, a lane of a carriageway wide enough for two.
+		 */
+		bool bOne = false;
+		double Shift = 0.0;
 	};
+	/** A carriageway this wide or wider has two lanes; and a one-way trip's car comes in and goes out over so many metres. */
+	constexpr double OneTwoLanesM = 6.0;
+	constexpr double FadeM = 6.0;
+	/** Away, it makes up what it is behind until it is this many seconds from coming in again. */
+	constexpr double OneSettleS = 2.0;
 	void Prepare(FTrip& Trip);
 
 	/** The point D metres along the middle of the road, or along the track. */
@@ -135,6 +147,9 @@ namespace EarthLife
 		double Rolled = 0.0; // metres driven since it last set off: what its wheels have turned through
 		bool bOut = false; // it has steered out of its lane round a car at the kerb
 		bool bOver = false; // it is further towards the middle of the road than its lane, moving or not
+		bool bGone = false; // a one-way trip's car, away between two runs: not drawn, and it stands for nothing
+		double Fade = 1.0;  // its size as it comes in and goes (a one-way trip's; 1 for any other)
+		double Until = 0.0; // away: how many seconds of its timetable it has still to be away
 	};
 	/** Where a car is at shared time T. Every car the trip knows of at its kerbs (SetSpots) counts as standing there. */
 	FTripPose TripPose(const FTrip& Trip, double T);
@@ -245,6 +260,7 @@ namespace EarthLife
 		double Rate = 0.0;  // how fast it is falling behind: 1 standing still
 		double Tuck = 0.0;  // drawn in to its kerb, to let another by
 		double Tight = 0.0; // passing closer than it would choose to what stands at the kerbs: let out of a jam
+		double From = 0.0;  // a one-way trip's car: what it was behind as it last came in (that much does not count against its waiting on the road)
 		double Stuck = 0.0;
 		double Ghost = 0.0; // until this time it waits for no car: the way out of a jam
 		bool bBlocked = false;
@@ -274,6 +290,7 @@ namespace EarthLife
 		double LooseY = 0.0;
 		double LooseYaw = 0.0;
 		double LooseSpeed = 0.0;
+		bool bHidden = false; // (worked out: a one-way trip's car that is away just now)
 		FTripPose Pose;
 		FCarBox Box;
 		FCarBox Ahead[NumLooks];
