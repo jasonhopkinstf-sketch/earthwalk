@@ -3681,7 +3681,8 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 	}
 	else if (Command == TEXT("invite"))
 	{
-		// A link that brings whoever opens it into this room, in the browser game: copied, to paste into a message.
+		// A link to the page for somebody new (join.html on the server: how to make a login, play in a browser and get
+		// this game), which brings them into this room: copied, to paste into a message.
 		// It carries the access code, as it must; the chat window shows it without, for whoever is looking on.
 		FString Link = FEarthWalkConfig::ServerUrl();
 		while (Link.EndsWith(TEXT("/")))
@@ -3689,7 +3690,7 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 			Link.LeftChopInline(1);
 		}
 		const FString RoomNow = Net && !Net->GetRoom().IsEmpty() ? Net->GetRoom() : FEarthWalkConfig::Room();
-		Link += FString::Printf(TEXT("/?room=%s"), *FGenericPlatformHttp::UrlEncode(RoomNow));
+		Link += FString::Printf(TEXT("/join?room=%s"), *FGenericPlatformHttp::UrlEncode(RoomNow));
 		const FString Shown = Link;
 		const FString Code = FEarthWalkConfig::SharedCode();
 		if (!Code.IsEmpty())
@@ -3697,7 +3698,7 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 			Link += FString::Printf(TEXT("&code=%s"), *FGenericPlatformHttp::UrlEncode(Code));
 		}
 		FPlatformApplicationMisc::ClipboardCopy(*Link);
-		AddLine(FString::Printf(TEXT("Invite link copied: %s%s. Paste it into a message to somebody: it brings them into your room, in their browser."),
+		AddLine(FString::Printf(TEXT("Invite link copied: %s%s. Paste it into a message to somebody: it shows them how to join, and brings them into your room."),
 			*Shown, Code.IsEmpty() ? TEXT("") : TEXT(" (and the access code, not shown here)")), NoticeColor);
 	}
 	else if (Command == TEXT("logout"))

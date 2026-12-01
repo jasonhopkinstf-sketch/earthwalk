@@ -903,7 +903,7 @@ async function command(name, arg) {
     notice("N   the world map: drag to look round, wheel to zoom, click where you want to go, and take a taxi, fly or go there at once");
     notice("/name <name>   /animal <fox, bear, rabbit, cat, owl or frog>   /room <room>");
     notice("    (your passport, P, has the six animals to choose from too: \"Your animal\")");
-    notice("/invite   get a link to send to someone        /where   show your coordinates");
+    notice("/invite   get a link to send to someone (how to join, and into your room)        /where   show your coordinates");
     notice("/fly   toggle flying (also the F key; Space and C go up and down)        /login   /logout");
     notice("/sound on or /sound off   the animals' voices, car horns and tractors");
     notice("/time real   the real sun and moon over wherever you are, by the clock there: morning, noon, evening, and a bright");
@@ -1090,7 +1090,9 @@ async function command(name, arg) {
     notice("Signing out...");
     signOut();
   } else if (name === "invite") {
-    const link = new URL(location.origin);
+    // The page for somebody new (join.html): how to make a login, play in a browser and get the Windows game.
+    // It brings them into this room, and carries the access code that lets them make their login.
+    const link = new URL("/join", location.origin);
     link.searchParams.set("room", meetup.me?.room ?? saved.room ?? "family");
     if (world.code) link.searchParams.set("code", world.code);
     try {

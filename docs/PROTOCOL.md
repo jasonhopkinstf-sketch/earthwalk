@@ -778,10 +778,26 @@ docs/HOSTING.md); otherwise these routes answer `404` and `/health` says `"googl
 | Route | Meaning |
 | --- | --- |
 | `GET /auth/google?code=<access code>&next=/` | Sends the browser to Google. `code` (optional) is the shared access code: a Google account that is not yet known is accepted only if the sign-in carries the code or its email is in `EARTHWALK_INVITED` (or the server has no access code). `next` is where to return to (same-origin paths only). |
-| `GET /auth/google/callback` | Google returns here. On success the browser gets the token cookie and goes to `next`; an uninvited account is sent to `/?signin=not-invited`. |
+| `GET /auth/google/callback` | Google returns here. On success the browser gets the token cookie and goes to `next`; an uninvited account is sent to `/?signin=not-invited` (to `/join?signin=not-invited` when the sign-in began on the join page, `next=/join`). |
 | `POST /auth/logout` | Revokes the token in the cookie or Bearer header and clears the cookie. |
 | `GET /v1/me` | Token required. `{"id","name","avatar","email","home":{"lat","lon","name"}|null,"created"}`. |
 | `GET /v1/people` | Token required. `{"people":[...]}`, the same entries as the `people` message below. |
+
+### The join page
+
+`GET /join` is the page to hand to somebody new (`server/public/join.html`, `js/join.js`): how to make a
+login, play in a browser, and get the Windows game. Anybody may read it; it holds no secret. An **invite
+link** is that page with the access code and a room on it, `/join?room=family&code=<access code>`, and is
+what `/invite` and "Invite somebody" in both games copy. The page takes `code` and `room` off its address
+as soon as it has them (they are kept for that browser tab only) and hands the code on only to
+`/auth/google?next=/join&code=...`, which is what lets a Google account that is new make its login. Back
+on the page, `/v1/me` says who is signed in. "Play now" goes to `/?room=...`, with the code as well for
+somebody who has not signed in (a guest, as an invite link always allowed).
+
+| Route | Meaning |
+| --- | --- |
+| `GET /download` | Redirects to the newest Windows installer on the project's GitHub releases, or to the releases page when that cannot be found. |
+| `GET /v1/installer` | `{"name":"EarthWalk-Setup-0.2.53.exe","version":"0.2.53","mb":279}`, or `{"name":null}`. The server asks GitHub for the latest release at most once in half an hour (`server/src/download.ts`). |
 
 ### Linking the Unreal game
 

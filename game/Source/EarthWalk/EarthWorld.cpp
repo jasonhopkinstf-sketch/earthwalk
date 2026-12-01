@@ -1133,7 +1133,7 @@ void AEarthWorld::RequestChunk(FIntPoint Key)
 		}
 		else if (Response->GetResponseCode() == 401)
 		{
-			LastError = TEXT("The world server needs an access code. Type /code <code>");
+			LastError = TEXT("You are not signed in yet. Press Tab and choose \"Sign in with Google\" (or type /code <access code> if you were given one).");
 		}
 		else if (Response->GetResponseCode() == 429)
 		{

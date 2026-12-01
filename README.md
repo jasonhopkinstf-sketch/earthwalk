@@ -77,7 +77,11 @@ The family server is at https://earthwalk.onrender.com.
 
 ## Play the Windows game
 
-Family members do not need Unreal Engine. They install the game from one file:
+Family members do not need Unreal Engine. The simplest way in is the **join page**, `/join` on the
+server: send somebody your invite link ("Invite somebody" in the Tab menu, or `/invite`) and the page
+walks them through making their login with a Google account, playing in a browser, and downloading
+and signing in to the Windows game (`/download` on the server always goes to the newest installer).
+By hand, it is one file:
 
 1. Download the newest `EarthWalk-Setup-<version>.exe` from the
    [releases page](https://github.com/jasonhopkinstf-sketch/earthwalk/releases) and run it.
@@ -143,7 +147,7 @@ Chat commands:
 | `/who` | List who is in your room and, when signed in, everyone with an account: online or not, which room, and where on Earth |
 | `/login`, `/logout` | Sign in with Google (the game opens your browser; the browser version has a button on its join screen) and forget the sign-in |
 | `/home`, `/home <place>` | Signed in only: make where you stand (or a place) your home. You start there next time, on any device |
-| `/invite` | Copy a link that lets someone join your room, in their browser. Both games; "Invite somebody" in the Tab menu. The link carries the access code when the server has one, and the Windows game's chat window shows it without |
+| `/invite` | Copy a link to send to somebody new: the join page (`/join`: how to make a login, play in a browser and get the Windows game), which brings them into your room. Both games; "Invite somebody" in the Tab menu. The link carries the access code when the server has one, and the Windows game's chat window shows it without |
 | `/name`, `/animal`, `/room` | Set your name, animal and room (saved on your account when signed in). The passport has the six animals to choose from too |
 | `/show`, `/show <words>` | The list of things to show somebody (the `G` key), or straight to one: `/show train` |
 | `/server`, `/code` | Unreal only: server address and access code (the browser asks on its join screen) |

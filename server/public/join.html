@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Join EarthWalk</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="How to make your EarthWalk login, play in a web browser, and get the game for Windows.">
+<meta name="robots" content="noindex">
+<style>
+  :root { --accent: #5fae4e; --gold: #ffd75e; --ink: #12161c; --panel: #1b222c; --soft: rgba(255, 255, 255, .72); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ink); color: #fff; font: 18px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--gold); }
+  header { position: relative; }
+  header img { display: block; width: 100%; max-height: 38vh; object-fit: cover; }
+  header .over { position: absolute; left: 0; right: 0; bottom: 0; padding: 50px 24px 16px; background: linear-gradient(transparent, rgba(18, 22, 28, .96)); }
+  header h1 { margin: 0 auto; max-width: 760px; font-size: clamp(30px, 6vw, 46px); line-height: 1.1; }
+  header p { margin: 6px auto 0; max-width: 760px; font-size: clamp(17px, 2.4vw, 21px); color: var(--soft); }
+  main { max-width: 760px; margin: 0 auto; padding: 6px 24px 50px; }
+  section.step { position: relative; background: var(--panel); border: 1px solid rgba(255, 255, 255, .1); border-radius: 14px; padding: 18px 20px 18px 74px; margin: 18px 0; }
+  section.step > .n { position: absolute; left: 18px; top: 18px; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); font: 800 22px/40px system-ui, sans-serif; text-align: center; }
+  section.step.done > .n { background: var(--gold); color: #1f1a05; }
+  h2 { margin: 2px 0 6px; font-size: 24px; line-height: 1.25; }
+  p { margin: 8px 0; }
+  .soft { color: var(--soft); }
+  .small { font-size: 15px; }
+  .go { display: inline-block; margin: 8px 0 4px; padding: 13px 24px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: 700 18px/1.2 system-ui, sans-serif; text-decoration: none; cursor: pointer; }
+  .go:hover, .go:focus-visible { filter: brightness(1.12); }
+  .go.plain { background: #fff; color: #1f2937; }
+  .ok { background: rgba(95, 174, 78, .16); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+  .note { background: rgba(255, 215, 94, .1); border-left: 4px solid var(--gold); border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+  .bad { background: rgba(255, 110, 110, .14); border-left: 4px solid #ff7b7b; border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+  ol { padding-left: 22px; margin: 10px 0 4px; }
+  ol li { margin: 7px 0; }
+  kbd { display: inline-block; min-width: 1.9em; text-align: center; padding: 1px 7px; border-radius: 6px; background: var(--gold); color: #1f1a05; font: 700 14px/1.5 system-ui, sans-serif; }
+  details { background: var(--panel); border: 1px solid rgba(255, 255, 255, .1); border-radius: 12px; padding: 10px 16px; margin: 10px 0; }
+  summary { cursor: pointer; font-weight: 700; }
+  input[type=text] { width: 100%; max-width: 320px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .25); background: #0e1217; color: #fff; font: inherit; }
+  footer { max-width: 760px; margin: 0 auto; padding: 0 24px 40px; color: var(--soft); font-size: 14px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 560px) { section.step { padding: 66px 16px 16px; } section.step > .n { left: 16px; top: 14px; } }
+</style>
+</head>
+<body>
+<header>
+  <img src="/img/welcome/city.jpg" alt="A harbour and a city seen from the air in EarthWalk" width="1280" height="720">
+  <div class="over">
+    <h1>Join EarthWalk</h1>
+    <p>Make your login, then play in your browser or get the game for Windows.</p>
+  </div>
+</header>
+<main>
+  <p class="soft">EarthWalk is the whole real Earth, drawn as a cartoon you can walk, ride and fly through with other people. <a href="/welcome.html">See what you can do there.</a></p>
+
+  <section class="step" id="step-login" aria-labelledby="h-login">
+    <div class="n" aria-hidden="true">1</div>
+    <h2 id="h-login">Make your login</h2>
+
+    <div id="login-wait" class="soft">Checking whether you are signed in...</div>
+
+    <div id="login-new" hidden>
+      <p>Your login is your <b>Google account</b>: the one you use for Gmail or YouTube. There is no new password to make or remember.</p>
+      <p><button type="button" class="go plain" id="google">Sign in with Google</button></p>
+      <p class="soft small">Google tells EarthWalk your name and your email address, and nothing else. In the game you can go by any name you like.</p>
+    </div>
+
+    <div id="login-need-link" hidden>
+      <div class="note"><b>You need an invite link to make a login.</b> Ask whoever told you about EarthWalk to send you theirs, and open that link: it brings you back to this page, ready to go.</div>
+      <p>Already made your login? <button type="button" class="go plain" id="google-again">Sign in with Google</button></p>
+      <details>
+        <summary>I was given an access code instead of a link</summary>
+        <p><label for="code">Type the access code, then sign in:</label></p>
+        <p><input type="text" id="code" maxlength="128" autocomplete="off" spellcheck="false"></p>
+        <p><button type="button" class="go plain" id="google-code">Sign in with Google</button></p>
+      </details>
+    </div>
+
+    <div id="login-refused" class="bad" hidden><b>That Google account has no login here yet,</b> and no invitation came with it. Open the invite link you were sent and sign in again from there.</div>
+
+    <div id="login-done" hidden>
+      <div class="ok"><b>You have a login.</b> You are signed in as <b id="me-name"></b> <span class="soft" id="me-email"></span>.</div>
+      <p class="soft small">The same Google account signs you in on any computer, in the browser and in the Windows game. <a href="#" id="signout">Not you? Sign out</a></p>
+    </div>
+
+    <div id="login-none" hidden>
+      <p>This EarthWalk has no logins: you just type a name and play.</p>
+    </div>
+  </section>
+
+  <section class="step" id="step-browser" aria-labelledby="h-browser">
+    <div class="n" aria-hidden="true">2</div>
+    <h2 id="h-browser">Play in your web browser</h2>
+    <p>Nothing to install. You need a computer with a keyboard and a mouse.</p>
+    <p class="note" id="on-phone" hidden>On a phone or a tablet you can make your login now, in step 1. To play, open this page again on a computer.</p>
+    <p><a class="go" id="play" href="/">Play now</a></p>
+    <p class="soft small" id="play-first" hidden>Do step 1 first, and your passport, your coins and your home are kept for next time.</p>
+  </section>
+
+  <section class="step" id="step-windows" aria-labelledby="h-windows">
+    <div class="n" aria-hidden="true">3</div>
+    <h2 id="h-windows">Or get the game for Windows</h2>
+    <p>The same world and the same people, with a sharper picture. It needs a Windows PC.</p>
+    <p><a class="go" id="download" href="/download">Download EarthWalk for Windows</a></p>
+    <p class="soft small" id="installer">It is a big file, about 280 MB, so it takes a few minutes.</p>
+    <ol>
+      <li>Open the file you downloaded. If Windows says <b>"Windows protected your PC"</b>, click <b>More info</b>, then <b>Run anyway</b>. (Windows says this about any game that does not come from a big company.)</li>
+      <li>Click through the installer, then start <b>EarthWalk</b>.</li>
+      <li>In the game press <kbd>Tab</kbd> and choose <b>Sign in with Google</b>.</li>
+      <li>Your web browser opens. Pick the <b>same Google account</b> as in step 1.</li>
+      <li>Go back to the game. It signs itself in within a few seconds, and you are in.</li>
+    </ol>
+  </section>
+
+  <h2>Coming back another day</h2>
+  <p><b>In your browser:</b> open <a href="/" id="home-link">this EarthWalk</a>. It remembers you on that computer. If it has forgotten, click <b>Sign in with Google</b> on the first screen.</p>
+  <p><b>In the Windows game:</b> just start it. It stays signed in. If it has forgotten, press <kbd>Tab</kbd> and choose <b>Sign in with Google</b> again.</p>
+
+  <h2>If something goes wrong</h2>
+  <details>
+    <summary>It says my Google account is not invited</summary>
+    <p>You signed in without your invite link. Open the link you were sent, which brings you to this page, and click <b>Sign in with Google</b> here.</p>
+  </details>
+  <details>
+    <summary>I signed in with the wrong Google account</summary>
+    <p>Click <b>Sign out</b> in step 1 above, then sign in again and pick the right one. In the Windows game, type <b>/logout</b> and then sign in again.</p>
+  </details>
+  <details>
+    <summary>The Windows game says the server needs an access code</summary>
+    <p>You are not signed in yet. Press <kbd>Tab</kbd> and choose <b>Sign in with Google</b>.</p>
+  </details>
+  <details>
+    <summary>The world is slow to appear</summary>
+    <p>A place nobody has visited before takes a little while to draw the first time. Give it a minute.</p>
+  </details>
+</main>
+<footer>EarthWalk<span id="version"></span>. Map data © OpenStreetMap contributors.</footer>
+<script type="module" src="/js/join.js"></script>
+</body>
+</html>

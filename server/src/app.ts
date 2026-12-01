@@ -32,6 +32,7 @@ import { newsSince } from "./news.ts";
 import { claudeGuide, Guide, sightsOf, type ChunkSights, type GuideAsk } from "./guide.ts";
 import { WeatherService } from "./weather.ts";
 import { MapTiles } from "./maptiles.ts";
+import { Installers, RELEASES_PAGE } from "./download.ts";
 import { BuildTimes, LoadHistory, postedJson, RecentLog, serveAdmin, type AdminContext } from "./admin.ts";
 import { SuggestionBox } from "./suggestions.ts";
 import type { Mailer } from "./mail.ts";
@@ -120,6 +121,8 @@ export interface AppOptions {
   weather?: WeatherService | null;
   /** The street map behind the world map (maptiles.ts); null for none. */
   mapTiles?: MapTiles | null;
+  /** Where the newest Windows installer is, for `/download` and the join page (download.ts). */
+  installers?: Installers;
   /** How many areas that are news to the weather service one address may ask about in ten minutes. */
   weatherLimit?: number;
   /** How soon a taxi first speaks to its fare and how long between remarks, in milliseconds. For tests. */
@@ -270,6 +273,7 @@ export function createApp(options: AppOptions = {}): App {
   const weather = options.weather !== undefined ? options.weather : process.env.EARTHWALK_WEATHER === "0" ? null : new WeatherService();
   const weatherLimit = options.weatherLimit ?? 40;
   const mapTiles = options.mapTiles !== undefined ? options.mapTiles : process.env.EARTHWALK_MAP_TILES === "0" ? null : new MapTiles();
+  const installers = options.installers ?? new Installers();
   const weatherAsks = new Map<string, number[]>(); // caller address -> times it had the weather service asked
   const ahead = options.warm ? new LookAhead(options.warm) : null;
   // The guide (guide.ts) reads what is near a player out of the labels already built for the chunks round them:
@@ -415,7 +419,7 @@ export function createApp(options: AppOptions = {}): App {
       const result = accounts.signIn(identity, { accessCode: pending.accessCode });
       if (!result) {
         if (pending.link) return html(res, 403, "Not invited yet", `<p>${escapeHtml(identity.email)} is not on this server's guest list. Type <b>/code &lt;access code&gt;</b> in the game first, then <b>/login</b> again, or ask whoever runs the server to invite you.</p>`), true;
-        res.writeHead(302, { Location: "/?signin=not-invited", "Cache-Control": "no-store" });
+        res.writeHead(302, { Location: pending.next.startsWith("/join") ? "/join?signin=not-invited" : "/?signin=not-invited", "Cache-Control": "no-store" });
         return res.end(), true;
       }
       if (pending.link) {
@@ -754,6 +758,16 @@ export function createApp(options: AppOptions = {}): App {
       }
       if (p === "/health") return json(res, 200, { ok: true, version: VERSION, chunkZoom: CHUNK_Z, format: FORMAT_VERSION, codeRequired: !!accessCode, googleSignIn: !!google, talking: talker.live, guide: guide.live, ...rooms.stats(), mem: memNow(), memMost, memParts: partsOf(process.memoryUsage()), memTop, memSet });
       if (p === "/") return sendFile(res, PUBLIC, "play.html");
+      // The page to hand to somebody new: how to make a login, play in a browser, and get the Windows game.
+      if (p === "/join") return sendFile(res, PUBLIC, "join.html");
+      if (p === "/download" || p === "/v1/installer") {
+        // The newest Windows installer: the file itself, or what it is called and how big it is (for the join page).
+        const found = await installers.latest();
+        res.setHeader("Cache-Control", "no-store");
+        if (p === "/v1/installer") return json(res, 200, found ? { name: found.name, version: found.version, mb: found.mb } : { name: null });
+        res.writeHead(302, { Location: found?.url ?? RELEASES_PAGE });
+        return void res.end();
+      }
       const vendor = /^\/vendor\/([a-z-]+)\/(.+)$/.exec(p);
       if (vendor && VENDOR[vendor[1]]) return sendFile(res, VENDOR[vendor[1]], vendor[2]);
       return sendFile(res, PUBLIC, p.slice(1));
