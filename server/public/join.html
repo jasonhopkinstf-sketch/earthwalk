@@ -6,6 +6,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="How to make your EarthWalk login, play in a web browser, and get the game for Windows.">
 <meta name="robots" content="noindex">
+<!-- For the card a messaging app shows when the link is sent (the server puts its own address where it says {{base}}). -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="EarthWalk">
+<meta property="og:title" content="Join EarthWalk">
+<meta property="og:description" content="The whole real Earth as a cartoon to walk, ride and fly through together. Make your login and start exploring.">
+<meta property="og:image" content="{{base}}/img/welcome/city.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta property="og:url" content="{{base}}/join">
 <style>
   :root { --accent: #5fae4e; --gold: #ffd75e; --ink: #12161c; --panel: #1b222c; --soft: rgba(255, 255, 255, .72); }
   * { box-sizing: border-box; }
@@ -91,7 +100,8 @@
     <div class="n" aria-hidden="true">2</div>
     <h2 id="h-browser">Play in your web browser</h2>
     <p>Nothing to install. You need a computer with a keyboard and a mouse.</p>
-    <p class="note" id="on-phone" hidden>On a phone or a tablet you can make your login now, in step 1. To play, open this page again on a computer.</p>
+    <p class="note" id="on-phone" hidden><b>You are on a phone or a tablet.</b> Make your login now, in step 1. Then, to play, go to <b class="site"></b> on a computer and click <b>Sign in with Google</b>.</p>
+    <p class="ok" id="ready" hidden><b>You are ready.</b> Click Play now, pick your animal, and you are in.</p>
     <p><a class="go" id="play" href="/">Play now</a></p>
     <p class="soft small" id="play-first" hidden>Do step 1 first, and your passport, your coins and your home are kept for next time.</p>
   </section>

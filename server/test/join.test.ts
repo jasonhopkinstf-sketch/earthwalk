@@ -57,6 +57,9 @@ test("the join page is there for anybody, and a login made from it comes back to
     const text = await page.text();
     for (const words of ["Make your login", "Play in your web browser", "get the game for Windows", "Sign in with Google", 'href="/download"']) assert.ok(text.includes(words), words);
     assert.ok(!text.includes("otter-42"));
+    // A messaging app that is sent the link makes a card of it: a title, a line and a picture, at whole addresses.
+    assert.ok(text.includes(`<meta property="og:image" content="${s.base}/img/welcome/city.jpg">`) && text.includes('<meta property="og:title" content="Join EarthWalk">') && !text.includes("{{base}}"));
+    assert.equal((await fetch(`${s.base}/img/welcome/city.jpg`)).status, 200);
     assert.equal((await fetch(`${s.base}/js/join.js`)).status, 200);
     // And the page that says what is kept about a person, which the join page and Google's sign-in screen point to.
     const privacy = await fetch(`${s.base}/privacy.html`);

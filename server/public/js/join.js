@@ -22,6 +22,7 @@ if (location.search) history.replaceState(null, "", location.pathname);
 
 /** Off to Google, and back to this page afterwards. `withCode`: the access code that lets a new account in. */
 function signIn(withCode) {
+  try { sessionStorage.setItem(KEPT + ".went", "1"); } catch { /* as above */ }
   const to = new URL("/auth/google", location.origin);
   to.searchParams.set("next", "/join");
   if (withCode) to.searchParams.set("code", withCode);
@@ -37,7 +38,9 @@ $("signout").addEventListener("click", async (e) => {
 });
 
 // The game needs a keyboard and a mouse; an invite link is as likely as not opened on a phone.
-show("on-phone", matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches);
+const onPhone = matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches;
+show("on-phone", onPhone);
+for (const el of document.querySelectorAll(".site")) el.textContent = location.host;
 
 // ---- where "Play now" goes: the room of whoever sent the link, and (for a guest) the code with it, as an invite link always has
 const play = new URL("/", location.origin);
@@ -56,6 +59,13 @@ if (me) {
   $("me-email").textContent = me.email ? `(${me.email})` : "";
   show("login-done");
   $("step-login").classList.add("done");
+  // Just back from signing in, on a computer: the next thing is to play, so that is put in front of them.
+  let went = false;
+  try { went = sessionStorage.getItem(KEPT + ".went") === "1"; sessionStorage.removeItem(KEPT + ".went"); } catch { /* as above */ }
+  if (!onPhone) {
+    show("ready");
+    if (went) { $("step-browser").scrollIntoView({ block: "center" }); $("play").focus(); }
+  }
 } else if (!health.googleSignIn) {
   show("login-none");
 } else {

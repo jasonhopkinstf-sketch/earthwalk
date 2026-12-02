@@ -759,7 +759,13 @@ export function createApp(options: AppOptions = {}): App {
       if (p === "/health") return json(res, 200, { ok: true, version: VERSION, chunkZoom: CHUNK_Z, format: FORMAT_VERSION, codeRequired: !!accessCode, googleSignIn: !!google, talking: talker.live, guide: guide.live, ...rooms.stats(), mem: memNow(), memMost, memParts: partsOf(process.memoryUsage()), memTop, memSet });
       if (p === "/") return sendFile(res, PUBLIC, "play.html");
       // The page to hand to somebody new: how to make a login, play in a browser, and get the Windows game.
-      if (p === "/join") return sendFile(res, PUBLIC, "join.html");
+      if (p === "/join") {
+        // (With the server's own address written in, for the card a messaging app makes of the link: such a card
+        // wants whole addresses, and this file does not know where it is served from.)
+        const page = (await readFile(path.join(PUBLIC, "join.html"), "utf8")).replaceAll("{{base}}", escapeHtml(baseUrlOf(req)));
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+        return void res.end(page);
+      }
       if (p === "/download" || p === "/v1/installer") {
         // The newest Windows installer: the file itself, or what it is called and how big it is (for the join page).
         const found = await installers.latest();
