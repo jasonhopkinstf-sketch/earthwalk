@@ -9,6 +9,16 @@
   #bar { position: fixed; top: 8px; left: 8px; background: rgba(20, 24, 28, .78); color: #fff; padding: 8px 10px; border-radius: 6px; }
   #bar button { font: inherit; margin: 2px; padding: 4px 10px; border-radius: 5px; border: 0; background: #fff; cursor: pointer; }
   #bar button.on { background: #ffd34d; }
+  #tune { position: fixed; top: 8px; right: 8px; width: 290px; max-height: calc(100% - 36px); overflow-y: auto; background: rgba(20, 24, 28, .82); color: #fff; padding: 10px 12px; border-radius: 6px; }
+  #tune h2 { font-size: 15px; margin: 0 0 6px; }
+  #tune h3 { font-size: 13px; margin: 12px 0 2px; color: #ffd34d; }
+  #tune button { font: inherit; margin: 2px 2px 2px 0; padding: 4px 9px; border-radius: 5px; border: 0; background: #fff; cursor: pointer; }
+  #tune button.on { background: #ffd34d; }
+  #tune .dial { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; margin-top: 5px; }
+  #tune .dial input { grid-column: 1 / 3; width: 100%; margin: 1px 0 0; }
+  #tune .dial .now { opacity: .8; font-variant-numeric: tabular-nums; }
+  #tune .hint { opacity: .7; margin-top: 6px; font-size: 12px; }
+  #tune textarea { width: 100%; box-sizing: border-box; height: 56px; margin-top: 6px; font: 11px ui-monospace, monospace; }
 </style>
 <script type="importmap">
 { "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
@@ -17,16 +27,28 @@
 <body>
 <div id="bar">
   <div id="motions"></div>
-  <div style="opacity:.7;margin-top:4px">The six animals a player can be, moving on the spot. Drag to look round.</div>
+  <div style="opacity:.7;margin-top:4px">The six animals a player can be. Drag to look round.</div>
+</div>
+<div id="tune">
+  <h2>Tune the movement</h2>
+  <div id="presets"></div>
+  <label style="display:block;margin-top:6px"><input type="checkbox" id="ground" checked> The ground moves under them</label>
+  <div id="dials"></div>
+  <h3>When you like it</h3>
+  <button id="copy">Copy my numbers</button> <span id="copied"></span>
+  <textarea id="numbers" readonly></textarea>
+  <div class="hint">The dials change this page only, on this computer. To put them in the game, press "Copy my numbers" and paste them to Claude.</div>
 </div>
 <script type="module">
 // A look at how the players' animals move (avatars.js, figuremotion.js): pick what they are doing.
 // ?motion=walk starts on that one; ?view=side or ?view=front looks from there. ?strip=fox shows one
 // animal eight times over, each a moment later than the one before (?step=0.05 seconds), standing still:
 // a film strip of the movement. ?hat=cap puts that hat on them all.
+// The panel on the right turns the numbers of GAIT (figuremotion.js) for this page only, to choose them by eye.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { ANIMALS, animateAnimal, makeAnimal, wearHat } from "/js/avatars.js";
+import { GAIT } from "/js/figuremotion.js";
 import { makeHat } from "/js/hats.js";
 
 const MOTIONS = {
@@ -54,6 +76,34 @@ scene.add(sun);
 const ground = new THREE.Mesh(new THREE.CircleGeometry(12, 48), new THREE.MeshLambertMaterial({ color: 0x7fc04f }));
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
+
+// Patches on the grass that slide back under the figures at the speed they are meant to be going, so that
+// feet which slip over the ground can be seen to slip.
+const marks = [];
+{
+  const dot = new THREE.CircleGeometry(1, 12);
+  const paints = [0x5a9a36, 0x9ad868, 0x4f8a30].map((color) => new THREE.MeshLambertMaterial({ color }));
+  let seed = 12345;
+  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  for (let i = 0; i < 220; i++) {
+    const m = new THREE.Mesh(dot, paints[i % 3]);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set((rnd() - 0.5) * 24, 0.01, (rnd() - 0.5) * 24);
+    m.scale.setScalar(0.08 + rnd() * 0.22);
+    scene.add(m);
+    marks.push(m);
+  }
+}
+/** Slides the patches `dist` metres towards the figures' backs (they face -z), round and round. */
+function slide(dist) {
+  for (const m of marks) {
+    let z = m.position.z + dist;
+    if (z > 12) z -= 24;
+    m.position.z = z;
+    m.visible = m.position.x * m.position.x + z * z < 141;
+  }
+}
+slide(0);
 
 const view = params.get("view");
 const camera = new THREE.PerspectiveCamera(view ? 20 : 40, 1, 0.1, 100);
@@ -118,15 +168,98 @@ function freeze() {
 }
 if (strip) freeze();
 
+// ---- the dials: every number of GAIT, in plain words, with what the game has now and what it had before
+const NEW = { ...GAIT };
+const BEFORE = {
+  walkCadence: 2.4, runCadence: 3.3, hopWalk: 2.4, hopRun: 4.2, footWalk: 0.55, footRun: 0.9, armWalk: 0.6, armRun: 1.1,
+  armLag: 0, hold: 0, bobWalk: 0.03, bobRun: 0.07, squash: 0, waddle: 0.05, twist: 0.12, headNod: 0.03, headLag: 0, lean: 0, settle: 8,
+};
+const HALF = Object.fromEntries(Object.keys(NEW).map((k) => [k, Math.round(((NEW[k] + BEFORE[k]) / 2) * 1000) / 1000]));
+const PRESETS = [["before", "Before (0.2.54)", BEFORE], ["half", "Half way", HALF], ["new", "New", NEW]];
+// key, words, least, most, step, and what to multiply by for the number shown (a stride is two steps)
+const DIALS = [
+  ["How fast the steps go"],
+  ["walkCadence", "Walking: steps a second", 0.5, 3, 0.05, 2],
+  ["runCadence", "Running: steps a second", 0.8, 4, 0.05, 2],
+  ["hopWalk", "Rabbit and frog walking: hops a second", 0.5, 3, 0.05, 1],
+  ["hopRun", "Rabbit and frog running: hops a second", 0.8, 5, 0.05, 1],
+  ["How far the limbs swing"],
+  ["footWalk", "Legs, walking", 0.1, 1, 0.01, 1],
+  ["footRun", "Legs, running", 0.1, 1.3, 0.01, 1],
+  ["armWalk", "Arms, walking", 0, 1.2, 0.01, 1],
+  ["armRun", "Arms, running", 0, 1.5, 0.01, 1],
+  ["Bounce"],
+  ["bobWalk", "Up and down, walking", 0, 0.15, 0.005, 1],
+  ["bobRun", "Up and down, running", 0, 0.2, 0.005, 1],
+  ["squash", "Squash and stretch", 0, 0.12, 0.005, 1],
+  ["waddle", "Rocking from foot to foot", 0, 0.2, 0.005, 1],
+  ["Finer points"],
+  ["armLag", "Arms and tail trail behind the legs", 0, 1.2, 0.05, 1],
+  ["hold", "A pause at each end of a swing", 0, 0.11, 0.01, 1],
+  ["twist", "The body turns with each step", 0, 0.3, 0.01, 1],
+  ["headNod", "The head nods", 0, 0.12, 0.005, 1],
+  ["headLag", "The nod comes late", 0, 1.5, 0.05, 1],
+  ["lean", "Leans setting off and pulling up", 0, 0.3, 0.01, 1],
+  ["settle", "Snappy starts and stops", 2, 12, 0.5, 1],
+];
+const SAVED = "earthwalk.gaitTrial";
+const groundBox = document.getElementById("ground");
+const sliders = {};
+/** Shows the numbers as they stand: on the dials, on the buttons and in the box to copy from. */
+function showDials() {
+  for (const [key, , , , step, times] of DIALS.filter((d) => d.length > 1)) {
+    sliders[key].input.value = GAIT[key];
+    sliders[key].now.textContent = (GAIT[key] * times).toFixed(step * times < 0.01 ? 3 : step * times < 0.1 ? 2 : 1);
+  }
+  for (const b of document.getElementById("presets").children) b.classList.toggle("on", Object.keys(NEW).every((k) => Math.abs(PRESETS.find((p) => p[0] === b.dataset.id)[2][k] - GAIT[k]) < 1e-9));
+  document.getElementById("numbers").value = JSON.stringify(GAIT);
+  document.getElementById("copied").textContent = "";
+}
+function setGait(values) {
+  for (const k of Object.keys(NEW)) if (Number.isFinite(values[k])) GAIT[k] = values[k];
+  try { localStorage.setItem(SAVED, JSON.stringify(GAIT)); } catch { /* no storage: the dials still work */ }
+  showDials();
+  if (strip) freeze();
+}
+for (const [id, label, values] of PRESETS) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.dataset.id = id;
+  b.onclick = () => setGait(values);
+  document.getElementById("presets").appendChild(b);
+}
+for (const d of DIALS) {
+  if (d.length === 1) {
+    document.getElementById("dials").appendChild(Object.assign(document.createElement("h3"), { textContent: d[0] }));
+    continue;
+  }
+  const [key, words, least, most, step] = d;
+  const row = Object.assign(document.createElement("label"), { className: "dial" });
+  const now = Object.assign(document.createElement("span"), { className: "now" });
+  const input = Object.assign(document.createElement("input"), { type: "range", min: least, max: most, step });
+  input.oninput = () => setGait({ [key]: parseFloat(input.value) });
+  row.append(Object.assign(document.createElement("span"), { textContent: words }), now, input);
+  document.getElementById("dials").appendChild(row);
+  sliders[key] = { input, now };
+}
+document.getElementById("copy").onclick = async () => {
+  const box = document.getElementById("numbers");
+  try { await navigator.clipboard.writeText(box.value); document.getElementById("copied").textContent = "Copied."; }
+  catch { box.select(); document.getElementById("copied").textContent = "Select the box below and copy it."; }
+};
+try { setGait(JSON.parse(localStorage.getItem(SAVED) ?? "{}")); } catch { showDials(); }
+
 let last = performance.now(), t = 0;
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   t += dt;
   if (!strip) for (const g of figures) drive(g, t, dt);
+  const going = MOTIONS[motion];
+  if (!strip && groundBox.checked && !going.turn) slide(going.speed * dt);
   renderer.render(scene, camera);
 });
-window.figures = { set: (id) => { motion = id; mark(); if (strip) freeze(); }, list: figures };
+window.figures = { set: (id) => { motion = id; mark(); if (strip) freeze(); }, list: figures, gait: GAIT, setGait };
 </script>
 </body>
 </html>
