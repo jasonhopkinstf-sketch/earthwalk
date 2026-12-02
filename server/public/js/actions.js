@@ -53,7 +53,7 @@ export const ACTIONS = [
   row("herd", "Play", "A round-up", "A pen appears where you stand. T beside an animal has it follow you: walk it into the pen.", "", "herd"),
   row("playstop", "Play", "Leave the game", "Leaves the tag, the hide and seek or the round-up, or ends your own.", "", "tag stop"),
 
-  row("animal", "Me", "Change my animal...", "Fox, bear, rabbit, cat, owl or frog.", "", "animal", "Which animal? Fox, bear, rabbit, cat, owl or frog", "bear"),
+  row("animal", "Me", "Change my animal...", "Six to pick from by their pictures: fox, bear, rabbit, cat, owl or frog.", "", "animal", "", "", "My animal"),
   row("name", "Me", "Change my name...", "What other people see over your head.", "", "name", "What should people call you?", "your name"),
   row("home", "Me", "Make this my home", "You start here next time (when you are signed in).", "", "home"),
   row("room", "Me", "Change room...", "People in the same room see each other.", "", "room", "Which room?", "family"),

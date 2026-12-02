@@ -1,7 +1,17 @@
 #include "EarthMenu.h"
 
 #include "EarthWalkHUD.h"
+#include "EarthWalkSettings.h"
+#include "Engine/Texture2D.h"
+#include "HttpModule.h"
+#include "IImageWrapper.h"
+#include "IImageWrapperModule.h"
+#include "Interfaces/IHttpRequest.h"
+#include "Interfaces/IHttpResponse.h"
+#include "Modules/ModuleManager.h"
 #include "Styling/CoreStyle.h"
+#include "TextureResource.h"
+#include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
@@ -56,7 +66,7 @@ namespace
 		{ TEXT("herd"), TEXT("Play"), TEXT("A round-up"), TEXT("A pen appears where you stand. T beside an animal has it follow you: walk it into the pen."), TEXT(""), TEXT("herd"), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("playstop"), TEXT("Play"), TEXT("Leave the game"), TEXT("Leaves the tag, the hide and seek or the round-up, or ends your own."), TEXT(""), TEXT("tag stop"), TEXT(""), TEXT(""), TEXT("") },
 
-		{ TEXT("animal"), TEXT("Me"), TEXT("Change my animal..."), TEXT("Fox, bear, rabbit, cat, owl or frog."), TEXT(""), TEXT("animal"), TEXT("Which animal? Fox, bear, rabbit, cat, owl or frog"), TEXT("bear"), TEXT("") },
+		{ TEXT("animal"), TEXT("Me"), TEXT("Change my animal..."), TEXT("Six to pick from by their pictures: fox, bear, rabbit, cat, owl or frog."), TEXT(""), TEXT("animal"), TEXT(""), TEXT(""), TEXT("My animal") },
 		{ TEXT("name"), TEXT("Me"), TEXT("Change my name..."), TEXT("What other people see over your head."), TEXT(""), TEXT("name"), TEXT("What should people call you?"), TEXT("your name"), TEXT("") },
 		{ TEXT("home"), TEXT("Me"), TEXT("Make this my home"), TEXT("You start here next time (when you are signed in)."), TEXT(""), TEXT("home"), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("room"), TEXT("Me"), TEXT("Change room..."), TEXT("People in the same room see each other."), TEXT(""), TEXT("room"), TEXT("Which room?"), TEXT("family"), TEXT("") },
@@ -87,6 +97,96 @@ namespace
 			.WrapTextAt(Wrap)
 			.Text(FText::FromString(Text));
 	}
+
+	// The six animals a player can be: the same six, in the same order and colours, as ANIMALS in
+	// server/public/js/avatars.js.
+	struct FAnimalCard
+	{
+		const TCHAR* Id;
+		const TCHAR* Label;
+		uint32 Coat;
+		uint32 Front;
+	};
+	// (All on one line: server/test/menu.test.ts reads every line of this file that begins with a brace and a TEXT as a row of the menu.)
+	const FAnimalCard Six[] = { { TEXT("fox"), TEXT("Fox"), 0xd9682b, 0xf4ede2 }, { TEXT("bear"), TEXT("Bear"), 0x7a5234, 0xb08a63 }, { TEXT("rabbit"), TEXT("Rabbit"), 0xe6e0d6, 0xffffff }, { TEXT("cat"), TEXT("Cat"), 0x5d6270, 0xc9ccd4 }, { TEXT("owl"), TEXT("Owl"), 0x8a6b4a, 0xd9c7a8 }, { TEXT("frog"), TEXT("Frog"), 0x5fae4e, 0xd8e8a8 } };
+
+	// Their pictures are the server's (/img/animals/fox.png: the figures as the browser game draws them),
+	// fetched the first time the cards are put up and kept for as long as the game runs. Until one has
+	// come, or if it never does, its card shows the two colours of its coat.
+	TMap<FString, TSharedPtr<FSlateBrush>> AnimalPictures;
+	TSet<FString> AnimalsAsked;
+
+	void FetchAnimalPictures()
+	{
+		for (const FAnimalCard& Animal : Six)
+		{
+			const FString Id = Animal.Id;
+			if (AnimalPictures.Contains(Id) || AnimalsAsked.Contains(Id))
+			{
+				continue;
+			}
+			AnimalsAsked.Add(Id);
+			const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+			Request->SetURL(FString::Printf(TEXT("%s/img/animals/%s.png"), *FEarthWalkConfig::ServerUrl(), *Id));
+			Request->SetVerb(TEXT("GET"));
+			Request->SetTimeout(25.f);
+			Request->OnProcessRequestComplete().BindLambda([Id](FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected)
+			{
+				AnimalsAsked.Remove(Id); // asked for again the next time the cards go up, if it did not come
+				UTexture2D* Texture = nullptr;
+				if (bConnected && Response.IsValid() && Response->GetResponseCode() == 200)
+				{
+					const TArray<uint8>& Data = Response->GetContent();
+					IImageWrapperModule& Module = FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
+					const TSharedPtr<IImageWrapper> Png = Module.CreateImageWrapper(EImageFormat::PNG);
+					TArray64<uint8> Raw;
+					if (Png.IsValid() && Png->SetCompressed(Data.GetData(), Data.Num()) && Png->GetRaw(ERGBFormat::BGRA, 8, Raw))
+					{
+						const int32 W = Png->GetWidth(), H = Png->GetHeight();
+						if (W > 0 && H > 0 && W <= 1024 && H <= 1024 && Raw.Num() == int64(W) * H * 4)
+						{
+							Texture = UTexture2D::CreateTransient(W, H, PF_B8G8R8A8);
+							if (Texture && Texture->GetPlatformData() && Texture->GetPlatformData()->Mips.Num() > 0)
+							{
+								Texture->SRGB = true;
+								Texture->Filter = TF_Bilinear;
+								Texture->AddressX = TA_Clamp;
+								Texture->AddressY = TA_Clamp;
+								FTexture2DMipMap& Mip = Texture->GetPlatformData()->Mips[0];
+								void* Pixels = Mip.BulkData.Lock(LOCK_READ_WRITE);
+								FMemory::Memcpy(Pixels, Raw.GetData(), Raw.Num());
+								Mip.BulkData.Unlock();
+								Texture->UpdateResource();
+							}
+						}
+					}
+				}
+				if (!Texture)
+				{
+					UE_LOG(LogTemp, Display, TEXT("EarthWalk: animals: no picture of the %s (%d)"), *Id, Response.IsValid() ? Response->GetResponseCode() : 0);
+					return;
+				}
+				Texture->AddToRoot(); // six small pictures, kept for good
+				const TSharedPtr<FSlateBrush> Brush = MakeShared<FSlateBrush>();
+				Brush->SetResourceObject(Texture);
+				Brush->ImageSize = FVector2D(Texture->GetSizeX(), Texture->GetSizeY());
+				Brush->DrawAs = ESlateBrushDrawType::Image;
+				AnimalPictures.Add(Id, Brush);
+				UE_LOG(LogTemp, Display, TEXT("EarthWalk: animals: the picture of the %s has come (%d by %d)"), *Id, Texture->GetSizeX(), Texture->GetSizeY());
+			});
+			Request->ProcessRequest();
+		}
+	}
+}
+
+int32 EarthMenu::AnimalCount()
+{
+	return UE_ARRAY_COUNT(Six);
+}
+
+FString EarthMenu::AnimalId(int32 Index)
+{
+	return Index >= 0 && Index < UE_ARRAY_COUNT(Six) ? FString(Six[Index].Id) : FString();
 }
 
 TConstArrayView<FEarthAction> EarthMenu::Actions()
@@ -363,6 +463,15 @@ void SEarthMenu::Construct(const FArguments&, AEarthWalkHUD* InOwner)
 			.Padding(FMargin(22.f, 16.f, 22.f, 16.f))
 			.Visibility(EVisibility::Collapsed)
 		]
+		// "Change my animal": the six on cards, in the middle of the screen.
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+		[
+			SAssignNew(AnimalPanel, SBorder)
+			.BorderImage(&PanelBrush)
+			.BorderBackgroundColor(PanelColor)
+			.Padding(FMargin(22.f, 16.f, 22.f, 16.f))
+			.Visibility(EVisibility::Collapsed)
+		]
 	];
 	// The pointer passes through to the game everywhere but on a button.
 	SetVisibility(EVisibility::SelfHitTestInvisible);
@@ -510,6 +619,107 @@ void SEarthMenu::ShowChoice(bool bShow, const FString& Title, const FString& Sub
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 2.f, 0.f, 12.f)[Line(Sub, TEXT("Regular"), 13, DimColor, 540.f)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 8.f)[Option(0, TEXT("Enter"), TEXT("Go there now"), TEXT("You land there at once."))]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 10.f)[Option(1, TEXT("F"), TEXT("Fly there and watch"), FlyAbout)]
+			+ SVerticalBox::Slot().AutoHeight()[Line(TEXT("Click one, or press its yellow key. Esc to change your mind."), TEXT("Regular"), 11, DimColor)]
+		]);
+}
+
+void SEarthMenu::ShowAnimals(bool bShow, const FString& Mine)
+{
+	AnimalPanel->SetVisibility(bShow ? EVisibility::Visible : EVisibility::Collapsed);
+	if (!bShow)
+	{
+		return;
+	}
+	FetchAnimalPictures();
+	const TWeakObjectPtr<AEarthWalkHUD> Hud = Owner;
+	const auto Paint = [](uint32 Hex) { return FLinearColor::FromSRGBColor(FColor((Hex >> 16) & 0xff, (Hex >> 8) & 0xff, Hex & 0xff)); };
+	// Three across, two rows.
+	const TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
+	TSharedPtr<SHorizontalBox> Row;
+	for (int32 i = 0; i < UE_ARRAY_COUNT(Six); ++i)
+	{
+		const FAnimalCard& Animal = Six[i];
+		const FString Id = Animal.Id;
+		const bool bOn = Mine == Id;
+		if (i % 3 == 0)
+		{
+			Rows->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, 8.f)[SAssignNew(Row, SHorizontalBox)];
+		}
+		Row->AddSlot().AutoWidth().Padding(i % 3 ? 8.f : 0.f, 0.f, 0.f, 0.f)
+		[
+			SNew(SBox).WidthOverride(174.f)
+			[
+				SNew(SButton)
+				.IsFocusable(false)
+				.ButtonStyle(bOn ? &OnButton : &RowButton)
+				.ContentPadding(FMargin(10.f, 8.f, 10.f, 9.f))
+				.OnClicked_Lambda([Hud, Id]()
+				{
+					if (AEarthWalkHUD* Screen = Hud.Get())
+					{
+						Screen->AnimalDone(Id);
+					}
+					return FReply::Handled();
+				})
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+					[
+						SNew(SBox).WidthOverride(120.f).HeightOverride(152.f)
+						[
+							SNew(SOverlay)
+							// Its coat, with the paler colour of its front let into it, until its picture has come.
+							+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+							[
+								SNew(SBox).WidthOverride(72.f).HeightOverride(52.f)
+								.Visibility_Lambda([Id]() { return AnimalPictures.Contains(Id) ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
+								[
+									SNew(SBorder).BorderImage(&PanelBrush).BorderBackgroundColor(Paint(Animal.Coat)).Padding(FMargin(20.f, 20.f, 20.f, 0.f))
+									[
+										SNew(SBorder).BorderImage(&PanelBrush).BorderBackgroundColor(Paint(Animal.Front))
+									]
+								]
+							]
+							+ SOverlay::Slot()
+							[
+								SNew(SImage)
+								.Visibility(EVisibility::HitTestInvisible)
+								.Image_Lambda([Id]() -> const FSlateBrush*
+								{
+									const TSharedPtr<FSlateBrush>* Picture = AnimalPictures.Find(Id);
+									return Picture ? Picture->Get() : FCoreStyle::Get().GetBrush("NoBrush");
+								})
+							]
+						]
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 4.f, 0.f, 0.f)
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(0.f, 2.f, 8.f, 0.f)
+						[
+							SNew(SBorder).BorderImage(&KeyBrush).BorderBackgroundColor(FLinearColor::White).Padding(FMargin(7.f, 1.f, 7.f, 2.f))
+							[
+								Line(FString::FromInt(i + 1), TEXT("Bold"), 11, KeyInk)
+							]
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.f)
+						[
+							SNew(SVerticalBox)
+							+ SVerticalBox::Slot().AutoHeight()[Line(Animal.Label, TEXT("Bold"), 15, FLinearColor::White)]
+							+ SVerticalBox::Slot().AutoHeight()[Line(bOn ? TEXT("This is you") : TEXT(" "), TEXT("Regular"), 10, DimColor)]
+						]
+					]
+				]
+			]
+		];
+	}
+	AnimalPanel->SetContent(
+		SNew(SBox).WidthOverride(538.f)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[Line(TEXT("Which animal would you like to be?"), TEXT("Bold"), 20, FLinearColor::White, 538.f)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 2.f, 0.f, 12.f)[Line(TEXT("Everybody sees you change at once, and you stay that animal next time."), TEXT("Regular"), 13, DimColor, 538.f)]
+			+ SVerticalBox::Slot().AutoHeight()[Rows]
 			+ SVerticalBox::Slot().AutoHeight()[Line(TEXT("Click one, or press its yellow key. Esc to change your mind."), TEXT("Regular"), 11, DimColor)]
 		]);
 }

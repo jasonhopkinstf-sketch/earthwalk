@@ -49,6 +49,9 @@ namespace EarthMenu
 {
 	TConstArrayView<FEarthAction> Actions();
 	const FEarthAction* Find(const FString& Id);
+	/** The animals a player can be, in the order their cards are shown (and their number keys): how many, and the name of each ("" past the end). */
+	int32 AnimalCount();
+	FString AnimalId(int32 Index);
 }
 
 /**
@@ -75,6 +78,11 @@ public:
 	 * place, Sub how far it is, FlyAbout what the flight will be like.
 	 */
 	void ShowChoice(bool bShow, const FString& Title = FString(), const FString& Sub = FString(), const FString& FlyAbout = FString());
+	/**
+	 * "Change my animal": the six on cards, each with its picture and its number, to click (or to pick with
+	 * the keys 1 to 6). `Mine` is the animal the player is now, whose card is marked. Nothing has to be typed.
+	 */
+	void ShowAnimals(bool bShow, const FString& Mine = FString());
 	TSharedPtr<SEditableTextBox> GetAskInput() const { return AskInput; }
 
 	/**
@@ -115,6 +123,12 @@ private:
 	TSharedPtr<SWidget> Strip;
 	TSharedPtr<SBorder> NewsPanel;
 	TSharedPtr<SBorder> ChoicePanel;
+	TSharedPtr<SBorder> AnimalPanel;
+	// The card of the animal the player is now: a yellow line round it.
+	FButtonStyle OnButton = FButtonStyle()
+		.SetNormal(FSlateRoundedBoxBrush(FLinearColor(FColor(245, 197, 24, 40)), 8.f, FLinearColor(FColor(245, 197, 24)), 2.f))
+		.SetHovered(FSlateRoundedBoxBrush(FLinearColor(FColor(245, 197, 24, 70)), 8.f, FLinearColor(FColor(245, 197, 24)), 2.f))
+		.SetPressed(FSlateRoundedBoxBrush(FLinearColor(FColor(245, 197, 24, 90)), 8.f, FLinearColor(FColor(245, 197, 24)), 2.f));
 	TSharedPtr<SBorder> BlindPanel;
 	TSharedPtr<STextBlock> BlindText;
 	FSlateRoundedBoxBrush BlindBrush = FSlateRoundedBoxBrush(FLinearColor::White, 0.f);

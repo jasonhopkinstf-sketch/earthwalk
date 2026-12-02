@@ -91,6 +91,8 @@ public:
 	void SetBlind(const FString& Text);
 	/** The choice once a place is found was made: 0 go there now, 1 be flown there and watch; anything else is a change of mind. */
 	void ChoiceDone(int32 Which);
+	/** One of the six animals was picked from the cards ("" is a change of mind): the cards go, and the player is that animal. */
+	void AnimalDone(const FString& Id);
 	/** Asks the guide something in plain words (Q, the menu, "/guide ..."): the answer comes in the bubble at the foot of the screen. */
 	void GuideAsk(const FString& Question);
 	/** One of the buttons under the guide's answer that start the trip: take me there, call a taxi, go there now, show me. */
@@ -114,6 +116,9 @@ private:
 	/** Looks a place up and flies there at once: "/flyto ...". */
 	void FlyToPlace(const FString& Query);
 	bool bChoiceOpen = false;
+	/** "Change my animal" (the menu, the My animal button, "/animal" by itself): the six on cards to click, or to pick with 1 to 6. */
+	void OpenAnimals();
+	bool bAnimalsOpen = false;
 	FString ChoiceName;
 	double ChoiceLat = 0.0;
 	double ChoiceLon = 0.0;

@@ -250,6 +250,17 @@ body.talking #ride, body.talking #speedo { display: none; }
 #choice .act .words { flex: 1; display: flex; flex-direction: column; }
 #choice .act b { font-size: 18px; font-weight: 700; }
 #choice .act .about { font-size: 13px; opacity: .7; line-height: 1.35; }
+/* A choice between pictures (the six animals): cards three across, the picture uppermost. */
+#choice.cards { max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box; scrollbar-width: thin; }
+#choice.cards .options { display: grid; grid-template-columns: repeat(3, 1fr); }
+#choice.cards .act { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 6px 10px 8px; border: 2px solid transparent; }
+/* The picture is as tall as the window has room for two rows of, and loses the empty air at its sides. */
+#choice.cards .act img { grid-column: 1 / -1; justify-self: center; height: clamp(58px, calc((100vh - 290px) / 2), 190px); aspect-ratio: 200 / 380; object-fit: cover; }
+#choice.cards .act kbd { min-width: 0; align-self: start; margin-top: 2px; }
+#choice.cards .act.on { border-color: #f5c518; background: rgba(245, 197, 24, .16); }
+#choice.cards .act .about { min-height: 1.35em; }
+@media (max-height: 860px) { #choice.cards { top: 12px; } }
+@media (max-height: 520px) { #choice.cards { padding: 8px 12px; } #choice.cards .sub { display: none; } #choice.cards .options { margin: 6px 0; gap: 6px; } #choice.cards .act { padding: 3px 8px 4px; } #choice.cards .act b { font-size: 15px; } #choice.cards .act .about { font-size: 11px; } }
 #credit { position: fixed; right: 12px; bottom: 10px; font-size: 11px; opacity: .8; text-shadow: 0 1px 2px #000; }
 #credit a { color: inherit; }
 #chat { position: fixed; left: 12px; bottom: 12px; width: min(520px, calc(100vw - 24px)); }

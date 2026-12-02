@@ -97,7 +97,12 @@ test("the browser's menu says the same things as the Windows game's", { skip: !e
 });
 
 test("the strip of buttons has the few things done most", () => {
-  assert.deepEqual(ACTIONS.filter((a) => a.strip).map((a) => a.strip), ["Go to...", "Show me", "Ride", "My car", "Taxi...", "Talk", "Passport"]);
+  assert.deepEqual(ACTIONS.filter((a) => a.strip).map((a) => a.strip), ["Go to...", "Show me", "Ride", "My car", "Taxi...", "Talk", "Passport", "My animal"]);
+});
+
+test("changing animal asks nothing to be typed: its row and its button go straight to the six pictures", () => {
+  const animal = findAction("animal")!;
+  assert.deepEqual([animal.group, animal.command, animal.ask, animal.askHint, animal.strip], ["Me", "animal", "", "", "My animal"]);
 });
 
 test("the guide is one row of the menu, on a key of its own, with questions ready to click", () => {

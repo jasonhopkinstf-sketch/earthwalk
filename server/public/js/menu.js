@@ -311,7 +311,9 @@ export class Menu {
   /**
    * Puts a choice up: a title, a line under it, and the things to choose between, each
    * { id, code, key, label, about } with `code` the key that picks it and `key` what is written on its
-   * yellow cap. `done` hears the id of the one picked, or "" for a change of mind.
+   * yellow cap. `done` hears the id of the one picked, or "" for a change of mind. Options that come with a
+   * `picture` (the six animals) are laid out as cards side by side, picture uppermost, and the one that is
+   * `on` already is marked.
    */
   choose(title, sub, options, done) {
     this.close();
@@ -321,12 +323,20 @@ export class Menu {
     this.choosing = { options, done };
     this.choiceTitle.textContent = title;
     this.choiceSub.textContent = sub;
+    const cards = options.some((o) => o.picture);
+    this.choiceBox.classList.toggle("cards", cards);
     this.choiceList.replaceChildren(...options.map((option) => {
-      const button = el("button", "act");
+      const button = el("button", option.on ? "act on" : "act");
       button.type = "button";
       button.dataset.pick = option.id;
       const words = el("span", "words");
       words.append(el("b", "", option.label), el("span", "about", option.about));
+      if (option.picture) {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.src = option.picture;
+        button.append(img);
+      }
       button.append(cap(option.key), words);
       return button;
     }));

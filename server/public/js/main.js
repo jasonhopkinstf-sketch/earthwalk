@@ -656,6 +656,24 @@ function menuAction(id) {
   }
 }
 
+/**
+ * "Change my animal": the six, each in a picture (in whatever hat I have on), to click or to pick by its number.
+ * No name has to be known or typed. The change is at once, and for everybody.
+ */
+function chooseAnimal() {
+  passport.close();
+  showcase.close();
+  const mine = meetup.me?.avatar ?? meetup.hello?.avatar ?? "";
+  const hat = meetup.me?.hat ?? null;
+  menu.choose("Which animal would you like to be?", "Everybody sees you change at once, and you stay that animal next time.",
+    ANIMALS.map((a, i) => ({ id: a.id, code: `Digit${i + 1}`, key: String(i + 1), label: a.label, about: a.id === mine ? "This is you" : "", on: a.id === mine, picture: passport.picture(a.id, hat, false) })),
+    (id) => {
+      syncTyping();
+      if (id && id !== mine) void command("animal", id);
+    });
+  syncTyping();
+}
+
 /** Lands the player at a place at once. */
 function goNow(place) {
   notice(`Travelling to ${place.name}`);
@@ -902,7 +920,7 @@ async function command(name, arg) {
     notice("/about   opens a page about what EarthWalk is and everything there is to explore and do");
     notice("N   the world map: drag to look round, wheel to zoom, click where you want to go, and take a taxi, fly or go there at once");
     notice("/name <name>   /animal <fox, bear, rabbit, cat, owl or frog>   /room <room>");
-    notice("    (your passport, P, has the six animals to choose from too: \"Your animal\")");
+    notice("    (/animal by itself, or the My animal button, shows the six to pick from; your passport, P, has them too)");
     notice("/invite   get a link to send to someone (how to join, and into your room)        /where   show your coordinates");
     notice("/fly   toggle flying (also the F key; Space and C go up and down)        /login   /logout");
     notice("/sound on or /sound off   the animals' voices, car horns and tractors");
@@ -1045,6 +1063,8 @@ async function command(name, arg) {
         problem("Could not reach the world server to look that up.");
       }
     }
+  } else if (name === "animal" && !arg) {
+    chooseAnimal(); // by itself: the six to pick from
   } else if ((name === "name" || name === "animal" || name === "room") && arg) {
     const key = name === "animal" ? "avatar" : name;
     if (key === "avatar" && !ANIMALS.some((a) => a.id === arg.toLowerCase())) return problem(`Pick one of: ${ANIMALS.map((a) => a.id).join(", ")}.`);

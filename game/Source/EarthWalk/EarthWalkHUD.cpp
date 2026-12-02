@@ -1674,6 +1674,27 @@ void AEarthWalkHUD::Tick(float DeltaSeconds)
 			ChoiceDone(1);
 		}
 	}
+	else if (bAnimalsOpen && Menu.IsValid())
+	{
+		// The six animals on their cards: 1 to 6 picks one, Esc is a change of mind.
+		static const FKey Numbers[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six };
+		if (PC->WasInputKeyJustPressed(EKeys::Escape))
+		{
+			AnimalDone(FString());
+			bMenuTookEsc = true;
+		}
+		else
+		{
+			for (int32 i = 0; i < UE_ARRAY_COUNT(Numbers) && i < EarthMenu::AnimalCount(); ++i)
+			{
+				if (PC->WasInputKeyJustPressed(Numbers[i]))
+				{
+					AnimalDone(EarthMenu::AnimalId(i));
+					break;
+				}
+			}
+		}
+	}
 	// The world map has the keyboard while it is up: N, M or Esc puts it away, and + and - come closer and stand back.
 	bool bMapKey = false;
 	if (WorldMap && WorldMap->IsOpen())
@@ -2321,7 +2342,7 @@ void AEarthWalkHUD::BecomeAnimal(const FString& Animal)
 	}
 	if (!bKnown)
 	{
-		AddLine(TEXT("Pick one of: fox, bear, rabbit, cat, owl, frog. Like this: /animal bear (or choose one in your passport, P)."), ErrorColor);
+		AddLine(TEXT("Pick one of: fox, bear, rabbit, cat, owl, frog. Like this: /animal bear (or the My animal button shows the six to click)."), ErrorColor);
 		return;
 	}
 	if (Id == FEarthWalkConfig::Avatar())
@@ -2388,7 +2409,7 @@ void AEarthWalkHUD::CloseChat()
 	{
 		if (AEarthWalkCharacter* Character = Cast<AEarthWalkCharacter>(PC->GetPawn()))
 		{
-			Character->bTyping = bShowsOpen; // "/show" has just put the list up: the number keys are its own
+			Character->bTyping = bShowsOpen || bAnimalsOpen; // "/show" or "/animal" has just put its list up: the number keys are its own
 		}
 		ApplyGameInputMode(PC);
 	}
@@ -2893,7 +2914,55 @@ void AEarthWalkHUD::ChoiceDone(int32 Which)
 bool AEarthWalkHUD::Typing() const
 {
 	// (The world map is no box to type in, but the keys are its own while it is up.)
-	return bChatOpen || bAskOpen || bTalkOpen || bChoiceOpen || (WorldMap && WorldMap->IsOpen());
+	return bChatOpen || bAskOpen || bTalkOpen || bChoiceOpen || bAnimalsOpen || (WorldMap && WorldMap->IsOpen());
+}
+
+void AEarthWalkHUD::OpenAnimals()
+{
+	APlayerController* PC = GetOwningPlayerController();
+	AEarthWalkCharacter* Character = PC ? Cast<AEarthWalkCharacter>(PC->GetPawn()) : nullptr;
+	if (!Character || !Menu.IsValid() || bAnimalsOpen || bAskOpen || bChoiceOpen || bTalkOpen || (WorldMap && WorldMap->IsOpen()))
+	{
+		return;
+	}
+	CloseShows();
+	ClosePassport();
+	CloseMenu();
+	CloseNews();
+	bAnimalsOpen = true;
+	Character->bTyping = true; // the number keys are the cards' own while they are up
+	PC->bShowMouseCursor = true;
+	FInputModeGameAndUI Mode;
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	PC->SetInputMode(Mode);
+	Menu->ShowAnimals(true, FEarthWalkConfig::Avatar());
+	UE_LOG(LogTemp, Display, TEXT("EarthWalk: animals: the six are up to choose from (now a %s)"), *FEarthWalkConfig::Avatar());
+}
+
+void AEarthWalkHUD::AnimalDone(const FString& Id)
+{
+	if (!bAnimalsOpen)
+	{
+		return;
+	}
+	bAnimalsOpen = false;
+	if (Menu.IsValid())
+	{
+		Menu->ShowAnimals(false);
+	}
+	if (APlayerController* PC = GetOwningPlayerController())
+	{
+		if (AEarthWalkCharacter* Character = Cast<AEarthWalkCharacter>(PC->GetPawn()))
+		{
+			Character->bTyping = bShowsOpen;
+		}
+		ApplyGameInputMode(PC);
+	}
+	UE_LOG(LogTemp, Display, TEXT("EarthWalk: animals: picked \"%s\""), *Id);
+	if (!Id.IsEmpty() && Id != FEarthWalkConfig::Avatar())
+	{
+		BecomeAnimal(Id);
+	}
 }
 
 void AEarthWalkHUD::OpenWorldMap()
@@ -3600,6 +3669,7 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 		AddLine(TEXT("/goto <place or lat, lon>   travel anywhere, e.g. /goto Times Square"), NoticeColor);
 		AddLine(TEXT("/join <name>   go to someone in your room        /who   list who is here"), NoticeColor);
 		AddLine(TEXT("/name <name>   /animal <fox, bear, rabbit, cat, owl or frog>   /room <room>"), NoticeColor);
+		AddLine(TEXT("    (/animal by itself, or the My animal button, shows the six to pick from; your passport, P, has them too)"), NoticeColor);
 		AddLine(TEXT("    (your passport, P, has the six animals to choose from too: \"Your animal\")"), NoticeColor);
 		AddLine(TEXT("G   Show me: a list of things to show somebody (catch a train, ride a horse, drive a car, walk into a house...)."), NoticeColor);
 		AddLine(TEXT("    Click one, or press its number, and you are taken straight to it. /show train does the same without the list."), NoticeColor);
@@ -3932,7 +4002,19 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 	}
 	else if (Command == TEXT("animal"))
 	{
-		BecomeAnimal(Argument);
+		// By itself: the six on cards to pick from. With a name after it, that animal at once.
+		if (Argument.IsEmpty())
+		{
+			OpenAnimals();
+		}
+		else
+		{
+			BecomeAnimal(Argument);
+		}
+	}
+	else if (Command == TEXT("animalpick"))
+	{
+		AnimalDone(Argument.ToLower()); // a card of the six, as a click on it: for tests
 	}
 	else if (Command == TEXT("house") || Command == TEXT("houses"))
 	{
