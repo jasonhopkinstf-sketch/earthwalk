@@ -11,6 +11,18 @@ export interface NewsEntry { version: string; date: string; title: string; items
 
 export const NEWS: NewsEntry[] = [
   {
+    version: "0.2.54", date: "2026-12-02", title: "Join with one link, and cars on the bridges",
+    items: [
+      { text: "New here? One link shows how to join: make a login with Google, play in a browser, or get the Windows game. \"Invite somebody\" copies it." },
+      { text: "Taxis, and a taxi or your car when it drives you somewhere, go round parked cars and wait for other cars, as the rest do." },
+      { text: "Cars cross the Harbour Bridge and run along motorways, tunnels and main roads, all going the right way." },
+      { text: "Cars in a line follow the one in front. They no longer stop and start for a car behind them." },
+      { text: "On the little map, doors are coloured by the kind of building, and a station has a bigger mark with an S." },
+      { text: "A page says what EarthWalk keeps about you and how to have it removed. The join page links to it." },
+      { text: "Each place gets its new cars the first time somebody goes there. In a browser, a place you visited today keeps its old cars until tomorrow." },
+    ],
+  },
+  {
     version: "0.2.53", date: "2026-11-27", title: "Cars keep out of each other",
     items: [
       { text: "Cars driving round no longer go through the cars parked at the kerb. They pull out round them and back into their lane." },
