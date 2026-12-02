@@ -70,6 +70,7 @@ Each entry has a comment saying what it does and what the old value was. The one
 - **Measured, before and after** (walking at 4.5 m/s, then running at 11): steps a second 4.6 to 2.0 and 6.8 to 3.2; a foot's fastest swing 8.2 to 3.8 and 18.7 to 9.0 radians a second; an arm's 9.0 to 2.5 and 22.9 to 8.7. A rabbit's hops a second: 2.4 to 1.5 and 4.2 to 2.2.
 - **The glide is larger than "slightly".** With a leg of 0.32 m, the ground a planted foot fails to cover was already 65% of what passes under it, and is now 88% (walking; 70% to 89% running). A rabbit now clears 3 m a hop walking and 5 m running, with a hop 0.2 to 0.3 m high.
 - **Dials for Jason.** `/figures.html` now has a panel that turns every number of `GAIT` on that page, with "Before (0.2.54)", "Half way" and "New" buttons, a ground that slides under the figures at their real speed so the glide shows, and "Copy my numbers". The numbers he settles on go into `GAIT` (figuremotion.js) and `EarthGait` (EarthAnimalFigure.cpp) together. The farm animals' `LEGS` table has no dials yet.
+- **Jason's verdict (2026-12-03).** He watched the six figures on `/figures.html` and said "it's better and would do", then chose to keep the new numbers as they are. `GAIT` and `EarthGait` stand as written in this branch. Still not watched by anyone: the walk in motion in the Windows game, and the farm and wild animals.
 
 ## Known trade-off
 
