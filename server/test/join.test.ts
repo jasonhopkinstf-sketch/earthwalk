@@ -58,6 +58,12 @@ test("the join page is there for anybody, and a login made from it comes back to
     for (const words of ["Make your login", "Play in your web browser", "get the game for Windows", "Sign in with Google", 'href="/download"']) assert.ok(text.includes(words), words);
     assert.ok(!text.includes("otter-42"));
     assert.equal((await fetch(`${s.base}/js/join.js`)).status, 200);
+    // And the page that says what is kept about a person, which the join page and Google's sign-in screen point to.
+    const privacy = await fetch(`${s.base}/privacy.html`);
+    assert.equal(privacy.status, 200);
+    const said = await privacy.text();
+    for (const words of ["your email address", "Anthropic", "Having it removed"]) assert.ok(said.includes(words), words);
+    assert.ok(text.includes('href="/privacy.html"'));
 
     // Somebody with the invite link (it carries the code) makes their login, and is brought back to the page signed in.
     const back = await signInFromJoin(s.base, "nan", "otter-42");
