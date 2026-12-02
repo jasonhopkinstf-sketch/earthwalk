@@ -88,6 +88,36 @@ export const SPECIES = {
   boat: { step: 1, walk: 1, pace: 0.5, call: 0, lap: true },
   sailboat: { step: 1, walk: 1, pace: 1.4, call: 0, lap: true },
 };
+/**
+ * How an animal's legs go as it walks: the numbers that set the feel of it, for tuning by eye. Only how
+ * it looks; where it is comes from creatureAt alone. The Windows game keeps the same numbers under the
+ * same names (EarthLife::Legs, in EarthLifeMotion.h).
+ *
+ * Small animals used to take a stride for every `stride` metres of liferigs.js whatever their pace:
+ * ten footfalls a second for a chicken, twenty-four for a mouse, all with the swing of a cow's legs.
+ */
+export const LEGS = {
+  maxCadence: 2.5, // strides a second at most, at the quickest point of a walk (a mouse made 18)
+  swing: 0.45, // how far a leg swings each way, radians, for an animal with room for its stride (was 0.55)
+  minSwing: 0.12, // and the least, for one whose feet had to be slowed a great deal
+  hold: 0.1, // 0 swings like a pendulum; up to 0.11 holds each end of a swing and hurries through the middle
+  bounce: 0.03, // metres the body rises with each footfall (was 0.03)
+};
+
+/**
+ * The stride and the swing of the legs for an animal whose rig strides `strideM` metres (liferigs.js)
+ * and whose kind walks at `pace` metres a second (SPECIES): a longer stride than its own if its legs
+ * would otherwise go faster than LEGS.maxCadence, and a smaller swing to go with it.
+ * @returns {{ stride: number, swing: number }}
+ */
+export function legGait(strideM, pace) {
+  const stride = Math.max(strideM, (1.5 * pace) / LEGS.maxCadence); // a walk peaks at 1.5 times its pace
+  return { stride, swing: Math.max(LEGS.minSwing, LEGS.swing * Math.sqrt(strideM / stride)) };
+}
+
+/** A leg's swing at `phase` radians of its stride, from -1 to 1: held at each end, quick through the middle. */
+export const legSwing = (phase) => (Math.sin(phase) + LEGS.hold * Math.sin(3 * phase)) / (1 - LEGS.hold);
+
 /** Every this many steps the whole herd moves to another part of its circle. */
 export const HERD_STEPS = 8;
 export const CALL_SLOT = 3;

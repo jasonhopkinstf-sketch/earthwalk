@@ -19,6 +19,41 @@
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const mix = (a, b, k) => a + (b - a) * k;
+
+/**
+ * How a figure walks and runs: every number that sets the feel of it, in one place, for tuning by eye.
+ * The Windows game keeps the same numbers under the same names (EarthGait, in EarthAnimalFigure.cpp).
+ *
+ * A stride is one swing of each foot, so two footfalls. A pleasant cartoon walk is about two footfalls
+ * a second and a run three to four; the figure used to take 4.8 at a walk and 6.6 at a run, because its
+ * feet had to keep up with the ground it covers (4.5 and 11 metres a second, player.js). Now the pace of
+ * the feet stops at `walkCadence` and `runCadence`, and at speed the feet glide a little instead.
+ */
+export const GAIT = {
+  walkCadence: 1.0, // strides a second at most at a walk (was about 2.4)
+  runCadence: 1.6, // and flat out (was about 3.3)
+  hopWalk: 1.5, // hops a second at most for rabbits and frogs (was about 2.4)
+  hopRun: 2.2, // and flat out (was about 4.2)
+  footWalk: 0.42, // how far a foot swings each way, radians, at a walk (was 0.55)
+  footRun: 0.62, // and flat out (was 0.9)
+  armWalk: 0.28, // how far an arm swings each way at a walk (was 0.6)
+  armRun: 0.6, // and flat out (was 1.1)
+  armLag: 0.45, // radians of the stride that arms and tail trail the feet by (was 0: in exact step)
+  hold: 0.1, // 0 swings like a pendulum; up to 0.11 holds each end of a swing and hurries through the middle
+  bobWalk: 0.045, // metres the body rises as one foot passes the other, at a walk (was 0.03)
+  bobRun: 0.07, // and flat out (was 0.07)
+  squash: 0.04, // squashed by this share of its height as a foot lands, stretched as much at the top (was 0)
+  waddle: 0.07, // the rock from foot to foot at a walk, radians (was 0.05)
+  twist: 0.1, // the turn of the body with each stride (was 0.12)
+  headNod: 0.04, // the nod of the head with each footfall (was 0.03)
+  headLag: 0.6, // radians of the stride the nod comes after the footfall (was 0)
+  lean: 0.1, // tips forward by this much setting off, and rocks back as much pulling up (was 0)
+  settle: 5, // how quickly the walk fades in and out; higher is snappier (was 8)
+};
+
+/** A swing that holds at each end and hurries through the middle; from -1 to 1 like a sine. */
+const swung = (a) => (Math.sin(a) + GAIT.hold * Math.sin(3 * a)) / (1 - GAIT.hold);
 
 /** A pose with everything at rest. */
 export function restPose() {
@@ -56,7 +91,9 @@ export function stepFigure(s, dt, m, pose) {
   const ease = (from, to, rate) => from + (to - from) * (1 - Math.exp(-rate * dt));
   s.time += dt;
   const speed = m.seated ? 0 : m.speed;
-  s.move = ease(s.move, clamp(speed / 2.5, 0, 1), 8); // 0 standing still, 1 walking briskly or faster
+  const want = clamp(speed / 2.5, 0, 1);
+  const starting = want - s.move; // above 0 while setting off, below 0 while pulling up
+  s.move = ease(s.move, want, GAIT.settle); // 0 standing still, 1 walking briskly or faster
   s.run = ease(s.run, clamp((speed - 5.5) / 4.5, 0, 1), 6); // 0 walking, 1 flat out
   s.fly = ease(s.fly, m.flying ? 1 : 0, 5);
   s.seat = ease(s.seat, m.seated ? 1 : 0, 8);
@@ -66,14 +103,15 @@ export function stepFigure(s, dt, m, pose) {
   const stride = s.move * onFoot * (1 - s.air); // how much of the walk shows
   const still = (1 - s.move) * onFoot;
 
-  // Longer strides at speed, so the feet do not blur: about two steps a second walking, three running.
+  // Longer strides at speed; and the feet never go faster than GAIT allows, so they do not blur.
   const strideLength = m.hopper ? 1.3 + 0.12 * speed : 0.9 + 0.22 * speed;
-  s.phase = (s.phase + (dt * speed * TAU) / strideLength) % TAU;
+  const cadence = m.hopper ? mix(GAIT.hopWalk, GAIT.hopRun, s.run) : mix(GAIT.walkCadence, GAIT.runCadence, s.run);
+  s.phase = (s.phase + dt * TAU * Math.min(speed / strideLength, cadence)) % TAU;
   const sin = Math.sin(s.phase), cos = Math.cos(s.phase);
 
   // ---- on foot
   let lift = 0, squash = 1;
-  let pitch = (0.06 * s.move + 0.2 * s.run) * onFoot;
+  let pitch = (0.06 * s.move + 0.2 * s.run + GAIT.lean * starting) * onFoot;
   let roll = 0, twist = 0, headPitch = 0;
   let armL = 0, armR = 0, armOutL = 0.06, armOutR = 0.06;
   let footL = 0, footR = 0, liftL = 0, liftR = 0;
@@ -91,24 +129,27 @@ export function stepFigure(s, dt, m, pose) {
     headPitch = (0.1 * crouch - 0.08 * up) * stride;
     tailUp += 0.3 * up * stride;
   } else {
-    const reach = (0.55 + 0.35 * s.run) * stride;
-    footL = sin * reach;
-    footR = -sin * reach;
+    const reach = mix(GAIT.footWalk, GAIT.footRun, s.run) * stride;
+    const foot = swung(s.phase);
+    footL = foot * reach;
+    footR = -foot * reach;
     // A foot comes off the ground while it swings forward.
     const step = (0.07 + 0.08 * s.run) * stride;
     liftL = Math.max(0, cos) * step;
     liftR = Math.max(0, -cos) * step;
-    lift = (0.5 + 0.5 * Math.cos(2 * s.phase)) * (0.03 + 0.04 * s.run) * stride; // highest as one foot passes the other
+    lift = (0.5 + 0.5 * Math.cos(2 * s.phase)) * mix(GAIT.bobWalk, GAIT.bobRun, s.run) * stride; // highest as one foot passes the other
+    squash = 1 + Math.cos(2 * s.phase) * GAIT.squash * stride; // stretched at the top, squashed as a foot lands
     liftL -= lift; // the feet hang from the hips, and stay on the ground while the body bobs
     liftR -= lift;
-    roll = sin * 0.05 * stride * (1 - s.run); // a waddle when walking
-    twist = sin * 0.12 * stride;
-    const swing = (0.6 + 0.5 * s.run) * stride;
-    armL = -sin * swing;
-    armR = sin * swing;
+    roll = sin * GAIT.waddle * stride * (1 - s.run); // a waddle when walking
+    twist = sin * GAIT.twist * stride;
+    const swing = mix(GAIT.armWalk, GAIT.armRun, s.run) * stride;
+    const arm = swung(s.phase - GAIT.armLag); // the arms follow the feet, a little behind them
+    armL = -arm * swing;
+    armR = arm * swing;
     armOutL = armOutR = 0.06 + 0.22 * s.run * stride;
-    headPitch = Math.cos(2 * s.phase) * 0.03 * stride;
-    tailYaw = -sin * 0.35 * stride;
+    headPitch = Math.cos(2 * s.phase - GAIT.headLag) * GAIT.headNod * stride;
+    tailYaw = -Math.sin(s.phase - GAIT.armLag) * 0.35 * stride;
   }
   roll += clamp(s.turn * 0.05, -0.2, 0.2) * s.move * onFoot; // leaning into a bend
 

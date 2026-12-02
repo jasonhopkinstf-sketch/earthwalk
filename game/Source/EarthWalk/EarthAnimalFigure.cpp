@@ -17,6 +17,35 @@ namespace
 	const FVector TailRootAt(0.0, 0.42, 0.26);
 	constexpr float LegM = 0.32f; // from the hip down to the foot
 
+	/** How a figure walks and runs: the same numbers as GAIT in server/public/js/figuremotion.js, for tuning by eye. */
+	namespace EarthGait
+	{
+		constexpr float WalkCadence = 1.0f; // strides a second at most at a walk; a stride is two footfalls
+		constexpr float RunCadence = 1.6f; // and flat out
+		constexpr float HopWalk = 1.5f; // hops a second at most for rabbits and frogs
+		constexpr float HopRun = 2.2f; // and flat out
+		constexpr float FootWalk = 0.42f; // how far a foot swings each way, radians, at a walk
+		constexpr float FootRun = 0.62f; // and flat out
+		constexpr float ArmWalk = 0.28f; // how far an arm swings each way at a walk
+		constexpr float ArmRun = 0.6f; // and flat out
+		constexpr float ArmLag = 0.45f; // radians of the stride that arms and tail trail the feet by
+		constexpr float Hold = 0.1f; // 0 swings like a pendulum; up to 0.11 holds each end of a swing
+		constexpr float BobWalk = 0.045f; // metres the body rises as one foot passes the other, at a walk
+		constexpr float BobRun = 0.07f; // and flat out
+		constexpr float Squash = 0.04f; // squashed by this share of its height as a foot lands, stretched as much at the top
+		constexpr float Waddle = 0.07f; // the rock from foot to foot at a walk, radians
+		constexpr float Twist = 0.1f; // the turn of the body with each stride
+		constexpr float HeadNod = 0.04f; // the nod of the head with each footfall
+		constexpr float HeadLag = 0.6f; // radians of the stride the nod comes after the footfall
+		constexpr float Lean = 0.1f; // tips forward by this much setting off, and rocks back as much pulling up
+		constexpr float Settle = 5.f; // how quickly the walk fades in and out; higher is snappier
+	}
+	/** A swing that holds at each end and hurries through the middle; from -1 to 1 like a sine. */
+	float Swung(float A)
+	{
+		return (FMath::Sin(A) + EarthGait::Hold * FMath::Sin(3.f * A)) / (1.f - EarthGait::Hold);
+	}
+
 	/** Browser figure: x east, y up, z south, metres. Engine: X north, Y east, Z up, centimetres. */
 	FVector ToEngine(const FVector& P)
 	{
@@ -473,7 +502,9 @@ void UEarthAnimalFigure::Animate(float DeltaSeconds, const FEarthFigureMotion& M
 	const float SpeedM = Motion.Speed / 100.f;
 	S.Time += Dt;
 	const float Speed = Motion.bSeated ? 0.f : SpeedM;
-	S.Move = Ease(S.Move, FMath::Clamp(Speed / 2.5f, 0.f, 1.f), 8.f);
+	const float Want = FMath::Clamp(Speed / 2.5f, 0.f, 1.f);
+	const float Starting = Want - S.Move; // above 0 while setting off, below 0 while pulling up
+	S.Move = Ease(S.Move, Want, EarthGait::Settle);
 	S.Run = Ease(S.Run, FMath::Clamp((Speed - 5.5f) / 4.5f, 0.f, 1.f), 6.f);
 	S.Fly = Ease(S.Fly, Motion.bFlying ? 1.f : 0.f, 5.f);
 	S.Seat = Ease(S.Seat, Motion.bSeated ? 1.f : 0.f, 8.f);
@@ -484,12 +515,13 @@ void UEarthAnimalFigure::Animate(float DeltaSeconds, const FEarthFigureMotion& M
 	const float Still = (1.f - S.Move) * OnFoot;
 
 	const float StrideLength = bHopper ? 1.3f + 0.12f * Speed : 0.9f + 0.22f * Speed;
-	S.Phase = FMath::Fmod(S.Phase + Dt * Speed * UE_TWO_PI / StrideLength, UE_TWO_PI);
+	const float Cadence = bHopper ? FMath::Lerp(EarthGait::HopWalk, EarthGait::HopRun, S.Run) : FMath::Lerp(EarthGait::WalkCadence, EarthGait::RunCadence, S.Run);
+	S.Phase = FMath::Fmod(S.Phase + Dt * UE_TWO_PI * FMath::Min(Speed / StrideLength, Cadence), UE_TWO_PI);
 	const float Sin = FMath::Sin(S.Phase), Cos = FMath::Cos(S.Phase);
 
 	// ---- on foot
 	float Lift = 0.f, Squash = 1.f;
-	float Pitch = (0.06f * S.Move + 0.2f * S.Run) * OnFoot;
+	float Pitch = (0.06f * S.Move + 0.2f * S.Run + EarthGait::Lean * Starting) * OnFoot;
 	float Roll = 0.f, Twist = 0.f, HeadPitch = 0.f;
 	float ArmL = 0.f, ArmR = 0.f, ArmOutL = 0.06f, ArmOutR = 0.06f;
 	float FootL = 0.f, FootR = 0.f, LiftL = 0.f, LiftR = 0.f;
@@ -509,23 +541,26 @@ void UEarthAnimalFigure::Animate(float DeltaSeconds, const FEarthFigureMotion& M
 	}
 	else
 	{
-		const float Reach = (0.55f + 0.35f * S.Run) * Stride;
-		FootL = Sin * Reach;
-		FootR = -Sin * Reach;
+		const float Reach = FMath::Lerp(EarthGait::FootWalk, EarthGait::FootRun, S.Run) * Stride;
+		const float Foot = Swung(S.Phase);
+		FootL = Foot * Reach;
+		FootR = -Foot * Reach;
 		const float Step = (0.07f + 0.08f * S.Run) * Stride;
 		LiftL = FMath::Max(0.f, Cos) * Step;
 		LiftR = FMath::Max(0.f, -Cos) * Step;
-		Lift = (0.5f + 0.5f * FMath::Cos(2.f * S.Phase)) * (0.03f + 0.04f * S.Run) * Stride;
+		Lift = (0.5f + 0.5f * FMath::Cos(2.f * S.Phase)) * FMath::Lerp(EarthGait::BobWalk, EarthGait::BobRun, S.Run) * Stride;
+		Squash = 1.f + FMath::Cos(2.f * S.Phase) * EarthGait::Squash * Stride;
 		LiftL -= Lift;
 		LiftR -= Lift;
-		Roll = Sin * 0.05f * Stride * (1.f - S.Run);
-		Twist = Sin * 0.12f * Stride;
-		const float Swing = (0.6f + 0.5f * S.Run) * Stride;
-		ArmL = -Sin * Swing;
-		ArmR = Sin * Swing;
+		Roll = Sin * EarthGait::Waddle * Stride * (1.f - S.Run);
+		Twist = Sin * EarthGait::Twist * Stride;
+		const float Swing = FMath::Lerp(EarthGait::ArmWalk, EarthGait::ArmRun, S.Run) * Stride;
+		const float Arm = Swung(S.Phase - EarthGait::ArmLag);
+		ArmL = -Arm * Swing;
+		ArmR = Arm * Swing;
 		ArmOutL = ArmOutR = 0.06f + 0.22f * S.Run * Stride;
-		HeadPitch = FMath::Cos(2.f * S.Phase) * 0.03f * Stride;
-		TailYaw = -Sin * 0.35f * Stride;
+		HeadPitch = FMath::Cos(2.f * S.Phase - EarthGait::HeadLag) * EarthGait::HeadNod * Stride;
+		TailYaw = -FMath::Sin(S.Phase - EarthGait::ArmLag) * 0.35f * Stride;
 	}
 	Roll += FMath::Clamp(S.Turn * 0.05f, -0.2f, 0.2f) * S.Move * OnFoot;
 

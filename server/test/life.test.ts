@@ -8,7 +8,7 @@ import { CREATURE_CAP, HOME_CAP, localFauna, localStars, MORE_CREATURE_CAP, MORE
 import { deedsOf, TALKABLE } from "../src/talk.ts";
 import { MOUNTS } from "../public/js/riding.js";
 import { fieldOf, parseOsm, type Features, type OsmJson, type Pt } from "../src/osm.ts";
-import { callTime, CALL_SLOT, creatureAt, hash32 as clientHash, memberId, SPECIES } from "../public/js/lifemotion.js";
+import { callTime, CALL_SLOT, creatureAt, hash32 as clientHash, legGait, LEGS, legSwing, memberId, SPECIES } from "../public/js/lifemotion.js";
 import { RIGS } from "../public/js/liferigs.js";
 
 const CX = 33185;
@@ -434,4 +434,21 @@ test("every animal can be talked to, and whatever can be ridden can be told wher
     assert.ok(deedsOf(name).includes("goto"), `a ${name} can take its rider somewhere`);
     assert.ok((mount as { seat: number }).seat > 0.2);
   }
+});
+
+test("no animal's legs go faster than a pleasant cartoon allows, and small ones swing them less", () => {
+  for (const [name, rig] of Object.entries(RIGS)) {
+    const sp = SPECIES[name];
+    if (sp.fly || sp.lap) continue;
+    const legs = legGait(rig.stride, sp.pace);
+    assert.ok((1.5 * sp.pace) / legs.stride <= LEGS.maxCadence + 1e-9, `${name}: ${((1.5 * sp.pace) / legs.stride).toFixed(1)} strides a second`);
+    assert.ok(legs.stride >= rig.stride, `${name}: never a shorter stride than its own`);
+    assert.ok(legs.swing >= LEGS.minSwing && legs.swing <= LEGS.swing, `${name}: swings its legs ${legs.swing.toFixed(2)}`);
+  }
+  // A cow has room for its stride and keeps it; a mouse's is stretched, and its legs swing less.
+  assert.equal(legGait(RIGS.cow.stride, SPECIES.cow.pace).stride, RIGS.cow.stride);
+  assert.ok(legGait(RIGS.mouse.stride, SPECIES.mouse.pace).swing < legGait(RIGS.cow.stride, SPECIES.cow.pace).swing);
+  // The swing stays between -1 and 1, and is still at each end.
+  for (let i = 0; i <= 200; i++) assert.ok(Math.abs(legSwing((i / 200) * Math.PI * 2)) <= 1 + 1e-9);
+  assert.ok(Math.abs(legSwing(Math.PI / 2) - 1) < 1e-9);
 });

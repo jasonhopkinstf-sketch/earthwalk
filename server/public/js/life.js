@@ -10,7 +10,7 @@
 import * as THREE from "three";
 import { paint } from "./look.js";
 import { xToLon, yToLat } from "./geo.js";
-import { CALL_SLOT, callTime, creatureAt, hash32, memberId, SPECIES } from "./lifemotion.js";
+import { CALL_SLOT, callTime, creatureAt, hash32, legGait, LEGS, legSwing, memberId, SPECIES } from "./lifemotion.js";
 import { RIGS, VEHICLES } from "./liferigs.js";
 import { MODELS, WHEELS } from "./models.gen.js";
 
@@ -342,9 +342,10 @@ export class Life {
     }
     st.head += (pitch - st.head) * ease(rig.peck ? 14 : 2.5, dt);
     st.look += (look - st.look) * ease(4, dt);
-    const stride = ((c.gait + st.gait) / rig.stride) * Math.PI * 2;
-    const swing = airborne ? 0 : Math.sin(stride) * 0.55 * st.walk;
-    const lift = rig.hop ? Math.abs(Math.sin(stride / 2)) * rig.hop * st.walk : Math.abs(Math.sin(stride)) * 0.03 * st.walk;
+    const legs = legGait(rig.stride, SPECIES[herd.home.sp]?.pace ?? 1);
+    const stride = ((c.gait + st.gait) / legs.stride) * Math.PI * 2;
+    const swing = airborne ? 0 : legSwing(stride) * legs.swing * st.walk;
+    const lift = rig.hop ? Math.abs(Math.sin(stride / 2)) * rig.hop * st.walk : Math.abs(Math.sin(stride)) * LEGS.bounce * st.walk;
     const bob = rig.swim ? Math.sin(t * 1.7 + beat) * 0.012 - rig.swim : 0;
     const roll = rig.waddle ? Math.sin(stride) * rig.waddle * st.walk : rig.heel ?? 0;
     let flap = 0;
@@ -424,9 +425,10 @@ export class Life {
     const beat = (m.thing % 628) / 100;
     const size = (0.9 + 0.2 * unit(m.thing, SALT_COAT + 1)) * (m.scale ?? 1); // (a young one in a garden is small: garden.js)
     const coat = rig.palette[hash32(m.thing, SALT_COAT) % rig.palette.length];
-    const stride = (m.gait / (rig.stride * (m.scale ?? 1))) * Math.PI * 2;
+    const legs = legGait(rig.stride, SPECIES[m.sp]?.pace ?? 1);
+    const stride = (m.gait / (legs.stride * (m.scale ?? 1))) * Math.PI * 2;
     const walk = m.moving ? 1 : 0;
-    const lift = rig.hop ? Math.abs(Math.sin(stride / 2)) * rig.hop * walk : Math.abs(Math.sin(stride)) * 0.03 * walk;
+    const lift = rig.hop ? Math.abs(Math.sin(stride / 2)) * rig.hop * walk : Math.abs(Math.sin(stride)) * LEGS.bounce * walk;
     const bob = rig.swim ? Math.sin(t * 1.7 + beat) * 0.012 - rig.swim : 0;
     // An insect keeps to the air here too, wings going.
     const hover = rig.hover ? rig.hover[0] + (rig.hover[1] - rig.hover[0]) * (0.5 + 0.5 * Math.sin(t * 0.8 + beat * 3)) : 0;
@@ -434,7 +436,7 @@ export class Life {
     // (A companion doing a trick tips up or down, `tip`, and leans to one side, `lean`: pets.js.)
     this.base.compose(this.v.set(m.x, m.y + hover + (lift + bob) * size, m.z), this.q.setFromEuler(this.euler.set(m.tip ?? 0, m.yaw, (rig.heel ?? 0) + (m.lean ?? 0), "YXZ")), this.s.set(size, size, size));
     this.euler.order = "XYZ";
-    this.put(rig, coat, counts, MOUNT_POSE, flap, Math.sin(stride) * 0.55 * walk, t, beat, 1, !!rig.hop);
+    this.put(rig, coat, counts, MOUNT_POSE, flap, legSwing(stride) * legs.swing * walk, t, beat, 1, !!rig.hop);
   }
 
   /** A thing that is being talked to speaks up in its own voice as well, if it has one. */

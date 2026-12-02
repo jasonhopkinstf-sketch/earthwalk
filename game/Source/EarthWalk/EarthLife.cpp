@@ -867,7 +867,8 @@ AEarthLife::EDrawn AEarthLife::DrawAnimal(const AEarthWorld* World, const FHerd&
 		Base.Size = Size;
 		Base.Rolled = C.Gait;
 		Pose.bStandIn = true;
-		Pose.Swing = C.bMoving ? std::sin((C.Gait / Rig.Stride) * Pi * 2.0) * 0.55 : 0.0;
+		const EarthLife::FLegGait FarLegs = EarthLife::LegGait(Rig.Stride, Home.Species ? Home.Species->Pace : 1.0);
+		Pose.Swing = C.bMoving ? EarthLife::LegSwing((C.Gait / FarLegs.Stride) * Pi * 2.0) * FarLegs.Swing : 0.0;
 		Pose.bTogether = Rig.Hop > 0.0;
 		Put(Rig, CoatA, CoatB, Base, Pose, T);
 		return EDrawn::Simple;
@@ -996,9 +997,10 @@ AEarthLife::EDrawn AEarthLife::DrawAnimal(const AEarthWorld* World, const FHerd&
 	}
 	St->Head += (Pitch - St->Head) * Ease(Rig.bPeck ? 14.0 : 2.5, Dt);
 	St->Look += (Look - St->Look) * Ease(4.0, Dt);
-	const double Stride = ((C.Gait + St->Gait) / Rig.Stride) * Pi * 2.0;
-	const double Swing = bAirborne ? 0.0 : std::sin(Stride) * 0.55 * St->Walk;
-	const double Lift = Rig.Hop > 0.0 ? FMath::Abs(std::sin(Stride / 2.0)) * Rig.Hop * St->Walk : FMath::Abs(std::sin(Stride)) * 0.03 * St->Walk;
+	const EarthLife::FLegGait Legs = EarthLife::LegGait(Rig.Stride, Home.Species ? Home.Species->Pace : 1.0);
+	const double Stride = ((C.Gait + St->Gait) / Legs.Stride) * Pi * 2.0;
+	const double Swing = bAirborne ? 0.0 : EarthLife::LegSwing(Stride) * Legs.Swing * St->Walk;
+	const double Lift = Rig.Hop > 0.0 ? FMath::Abs(std::sin(Stride / 2.0)) * Rig.Hop * St->Walk : FMath::Abs(std::sin(Stride)) * EarthLife::Legs::Bounce * St->Walk;
 	const double Bob = Rig.bSwim ? std::sin(T * 1.7 + Beat) * 0.012 - Rig.Swim : 0.0;
 	const double Roll = Rig.Waddle > 0.0 ? std::sin(Stride) * Rig.Waddle * St->Walk : Rig.Heel;
 	double Flap = 0.0;
@@ -1451,16 +1453,18 @@ void AEarthLife::PutMount(const FEarthThing& Mount, double T)
 	const double Beat = (Mount.Thing % 628) / 100.0;
 	const double Size = (0.9 + 0.2 * EarthLife::Unit(Mount.Thing, SaltCoat + 1)) * Mount.Scale;
 	const int32 Coat = EarthLife::Hash32(Mount.Thing, SaltCoat) % Rig->Coats.Num();
-	const double Stride = (Mount.Gait / (Rig->Stride * Mount.Scale)) * Pi * 2.0;
+	const EarthLife::FSpecies* Kind = EarthLife::FindSpecies(Mount.Sp);
+	const EarthLife::FLegGait Legs = EarthLife::LegGait(Rig->Stride, Kind ? Kind->Pace : 1.0);
+	const double Stride = (Mount.Gait / (Legs.Stride * Mount.Scale)) * Pi * 2.0;
 	const double Walk = Mount.bMoving ? 1.0 : 0.0;
-	const double Lift = Rig->Hop > 0.0 ? FMath::Abs(std::sin(Stride / 2.0)) * Rig->Hop * Walk : FMath::Abs(std::sin(Stride)) * 0.03 * Walk;
+	const double Lift = Rig->Hop > 0.0 ? FMath::Abs(std::sin(Stride / 2.0)) * Rig->Hop * Walk : FMath::Abs(std::sin(Stride)) * EarthLife::Legs::Bounce * Walk;
 	const double Bob = Rig->bSwim ? std::sin(T * 1.7 + Beat) * 0.012 - Rig->Swim : 0.0;
 	Base.Position = Engine(Mount.X, Mount.Y + (Lift + Bob) * Size, Mount.Z);
 	Base.Rotation = EarthRigs::Turned(Mount.Pitch, Mount.Yaw, Rig->Heel + Mount.Roll); // tipped back to sit, forward to bow, leaning to dance
 	Base.Size = Size;
 	Base.Rolled = Mount.Gait;
 	Pose.Beat = Beat;
-	Pose.Swing = std::sin(Stride) * 0.55 * Walk;
+	Pose.Swing = EarthLife::LegSwing(Stride) * Legs.Swing * Walk;
 	Pose.bTogether = Rig->Hop > 0.0;
 	Put(*Rig, Rig->PaletteA[Coat], Rig->PaletteB[Coat], Base, Pose, T);
 }

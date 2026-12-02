@@ -32,6 +32,32 @@ namespace EarthLife
 	/** Null for an animal this game does not know. */
 	const FSpecies* FindSpecies(const FString& Name);
 
+	/** How an animal's legs go as it walks: the same numbers as LEGS in lifemotion.js, for tuning by eye. Only how it looks. */
+	namespace Legs
+	{
+		constexpr double MaxCadence = 2.5; // strides a second at most, at the quickest point of a walk
+		constexpr double Swing = 0.45; // how far a leg swings each way, radians, for an animal with room for its stride
+		constexpr double MinSwing = 0.12; // and the least, for one whose feet had to be slowed a great deal
+		constexpr double Hold = 0.1; // 0 swings like a pendulum; up to 0.11 holds each end of a swing
+		constexpr double Bounce = 0.03; // metres the body rises with each footfall
+	}
+	struct FLegGait
+	{
+		double Stride;
+		double Swing;
+	};
+	/** The same sums as legGait() in lifemotion.js: a longer stride if the legs would go too fast, and a smaller swing with it. */
+	inline FLegGait LegGait(double StrideM, double Pace)
+	{
+		const double Stride = FMath::Max(StrideM, (1.5 * Pace) / Legs::MaxCadence); // a walk peaks at 1.5 times its pace
+		return { Stride, FMath::Max(Legs::MinSwing, Legs::Swing * FMath::Sqrt(StrideM / Stride)) };
+	}
+	/** The same as legSwing() in lifemotion.js: from -1 to 1, held at each end, quick through the middle. */
+	inline double LegSwing(double Phase)
+	{
+		return (FMath::Sin(Phase) + Legs::Hold * FMath::Sin(3.0 * Phase)) / (1.0 - Legs::Hold);
+	}
+
 	constexpr double CallSlot = 3.0;
 
 	struct FHome
