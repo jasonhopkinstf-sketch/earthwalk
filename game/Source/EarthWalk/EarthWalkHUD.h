@@ -117,8 +117,10 @@ private:
 	void FlyToPlace(const FString& Query);
 	bool bChoiceOpen = false;
 	/** "Change my animal" (the menu, the My animal button, "/animal" by itself): the six on cards to click, or to pick with 1 to 6. */
-	void OpenAnimals();
+	void OpenAnimals(bool bFirst = false);
 	bool bAnimalsOpen = false;
+	/** The six have been offered unasked, once, to somebody never asked before (or it was found they had been): bFirst above. */
+	bool bAnimalOffered = false;
 	FString ChoiceName;
 	double ChoiceLat = 0.0;
 	double ChoiceLon = 0.0;
@@ -182,6 +184,8 @@ private:
 	void OpenNews(bool bOnlyNew);
 	bool bNewsOpen = false;
 	bool bNewsChecked = false;
+	bool bNewsAsking = false; // the look on arriving has been asked of the server and has no answer yet
+	double NewsClosedAt = 0.0;
 
 	TSharedPtr<SEarthMenu> Menu;
 	bool bMenuOpen = false;

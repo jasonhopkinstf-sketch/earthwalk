@@ -623,7 +623,7 @@ void SEarthMenu::ShowChoice(bool bShow, const FString& Title, const FString& Sub
 		]);
 }
 
-void SEarthMenu::ShowAnimals(bool bShow, const FString& Mine)
+void SEarthMenu::ShowAnimals(bool bShow, const FString& Mine, bool bFirst)
 {
 	AnimalPanel->SetVisibility(bShow ? EVisibility::Visible : EVisibility::Collapsed);
 	if (!bShow)
@@ -718,7 +718,8 @@ void SEarthMenu::ShowAnimals(bool bShow, const FString& Mine)
 		[
 			SNew(SVerticalBox)
 			+ SVerticalBox::Slot().AutoHeight()[Line(TEXT("Which animal would you like to be?"), TEXT("Bold"), 20, FLinearColor::White, 538.f)]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 2.f, 0.f, 12.f)[Line(TEXT("Everybody sees you change at once, and you stay that animal next time."), TEXT("Regular"), 13, DimColor, 538.f)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 2.f, 0.f, 12.f)[Line(bFirst ? TEXT("Pick the one you like. The My animal button at the bottom of the screen changes it whenever you want.")
+				: TEXT("Everybody sees you change at once, and you stay that animal next time."), TEXT("Regular"), 13, DimColor, 538.f)]
 			+ SVerticalBox::Slot().AutoHeight()[Rows]
 			+ SVerticalBox::Slot().AutoHeight()[Line(TEXT("Click one, or press its yellow key. Esc to change your mind."), TEXT("Regular"), 11, DimColor)]
 		]);

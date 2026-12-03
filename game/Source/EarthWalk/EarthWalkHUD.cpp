@@ -1837,6 +1837,33 @@ void AEarthWalkHUD::Tick(float DeltaSeconds)
 		bNewsChecked = true;
 		OpenNews(true);
 	}
+	// Somebody who has never been asked which animal they would like to be is shown the six, once (AnimalAsked in
+	// the settings): when the news card, if there was one, has been put away, and not over anything else. Until then a
+	// new player is a fox without knowing there was a choice. -EWAnimalAsked=yes leaves it out for one run, and
+	// -EWAnimalOffer shows it whatever was saved: for tests.
+	if (!bAnimalOffered && bNewsChecked && !bNewsAsking && !bNewsOpen && FPlatformTime::Seconds() - StartedAt > 10.0 && FPlatformTime::Seconds() - NewsClosedAt > 1.0
+		&& !Typing() && !bMenuOpen && !bPassportOpen && !bShowsOpen && !(Lunch && Lunch->IsOpen()) && !(House && House->IsOpen()) && !(Care && Care->IsOpen()))
+	{
+		// (Once the room has answered: a signed-in player's animal is the account's, and its card is the one marked.)
+		const UEarthWalkNet* Room = GetGameInstance() ? GetGameInstance()->GetSubsystem<UEarthWalkNet>() : nullptr;
+		FString Asked;
+		if (FParse::Param(FCommandLine::Get(), TEXT("EWAnimalOffer")) || !FEarthWalkConfig::HasOverride(TEXT("AnimalAsked"), Asked))
+		{
+			if (Room && Room->IsConnected())
+			{
+				OpenAnimals(/*bFirst*/ true);
+				if (bAnimalsOpen)
+				{
+					bAnimalOffered = true;
+					FEarthWalkConfig::Save(TEXT("AnimalAsked"), TEXT("yes"));
+				}
+			}
+		}
+		else
+		{
+			bAnimalOffered = true;
+		}
+	}
 
 	// -EWMenu opens the menu by itself a few seconds in, for pictures.
 	if (!bMenuTested && FPlatformTime::Seconds() - StartedAt > 11.0)
@@ -2490,8 +2517,13 @@ void AEarthWalkHUD::OpenNews(bool bOnlyNew)
 	{
 		Request->SetHeader(TEXT("Authorization"), TEXT("Bearer ") + Code);
 	}
+	bNewsAsking = bNewsAsking || bOnlyNew;
 	Request->OnProcessRequestComplete().BindWeakLambda(this, [this, bOnlyNew, bSeen](FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected)
 	{
+		if (bOnlyNew)
+		{
+			bNewsAsking = false; // the look on arriving has its answer: whatever else is offered on arriving may come after the card
+		}
 		TSharedPtr<FJsonObject> Json;
 		const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
 		if (!bConnected || !Response.IsValid() || Response->GetResponseCode() != 200
@@ -2568,6 +2600,7 @@ void AEarthWalkHUD::CloseNews()
 	if (bNewsOpen && Menu.IsValid())
 	{
 		bNewsOpen = false;
+		NewsClosedAt = FPlatformTime::Seconds();
 		Menu->ShowNews(false);
 	}
 }
@@ -2917,7 +2950,7 @@ bool AEarthWalkHUD::Typing() const
 	return bChatOpen || bAskOpen || bTalkOpen || bChoiceOpen || bAnimalsOpen || (WorldMap && WorldMap->IsOpen());
 }
 
-void AEarthWalkHUD::OpenAnimals()
+void AEarthWalkHUD::OpenAnimals(bool bFirst)
 {
 	APlayerController* PC = GetOwningPlayerController();
 	AEarthWalkCharacter* Character = PC ? Cast<AEarthWalkCharacter>(PC->GetPawn()) : nullptr;
@@ -2935,8 +2968,8 @@ void AEarthWalkHUD::OpenAnimals()
 	FInputModeGameAndUI Mode;
 	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 	PC->SetInputMode(Mode);
-	Menu->ShowAnimals(true, FEarthWalkConfig::Avatar());
-	UE_LOG(LogTemp, Display, TEXT("EarthWalk: animals: the six are up to choose from (now a %s)"), *FEarthWalkConfig::Avatar());
+	Menu->ShowAnimals(true, FEarthWalkConfig::Avatar(), bFirst);
+	UE_LOG(LogTemp, Display, TEXT("EarthWalk: animals: the six are up to choose from (now a %s)%s"), *FEarthWalkConfig::Avatar(), bFirst ? TEXT(", offered unasked for the first time") : TEXT(""));
 }
 
 void AEarthWalkHUD::AnimalDone(const FString& Id)
@@ -3493,6 +3526,10 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 	else if (Command == TEXT("news"))
 	{
 		OpenNews(false);
+	}
+	else if (Command == TEXT("newsclose"))
+	{
+		CloseNews(); // the card's "Got it" button: for tests
 	}
 	else if (Command == TEXT("lunch"))
 	{

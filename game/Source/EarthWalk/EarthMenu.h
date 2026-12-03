@@ -81,8 +81,9 @@ public:
 	/**
 	 * "Change my animal": the six on cards, each with its picture and its number, to click (or to pick with
 	 * the keys 1 to 6). `Mine` is the animal the player is now, whose card is marked. Nothing has to be typed.
+	 * `bFirst` is the once it is offered unasked to somebody new, which says where to find it again.
 	 */
-	void ShowAnimals(bool bShow, const FString& Mine = FString());
+	void ShowAnimals(bool bShow, const FString& Mine = FString(), bool bFirst = false);
 	TSharedPtr<SEditableTextBox> GetAskInput() const { return AskInput; }
 
 	/**
