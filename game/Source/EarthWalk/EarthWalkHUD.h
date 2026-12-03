@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
 #include "Templates/Function.h"
+#include "InputCoreTypes.h"
+#include "EarthBasics.h"
 #include "EarthWalkHUD.generated.h"
 
 class SEarthMenu;
@@ -99,6 +101,13 @@ public:
 	void GuideGo(int32 Index);
 	/** A button of the world map's card (EarthWorldMap.h): 0 a taxi to the place chosen, 1 a flight there, 2 there at once. */
 	void MapGo(int32 How, const FString& Name, double Lat, double Lon);
+	/**
+	 * An arrow key in the chat box while a line is typed (the overlay hands them on): up keeps the walk going,
+	 * down stops it, and left and right turn the player, for as long as they are held.
+	 */
+	void ChatArrow(const FKey& Key, bool bDown);
+	/** For tests: the chat box was opened by a test command, and stays open though its window is not the one in front. */
+	bool IsChatPinned() const { return bChatPinned; }
 	/** Being flown somewhere, for the little map; null before the world is up. */
 	const UEarthFlight* GetFlight() const { return Flight; }
 
@@ -185,6 +194,23 @@ private:
 	bool bNewsOpen = false;
 	bool bNewsChecked = false;
 	bool bStartSaid = false; // somebody new has been told where they are standing
+
+	// The first steps for somebody new (EarthBasics.h): a card at the top of the screen with one thing to try at a time.
+	void BeginBasics();
+	/** On to the next of the first steps: the one that was up is done, or skipped (Backspace). */
+	void NextBasics();
+	void ShowBasics();
+	FEarthBasics Basics;
+	bool bBasicsChecked = false; // whether to show them by themselves has been decided, once per launch
+	double BasicsDoneAt = 0.0;   // when the last was done: the card that says so goes a few seconds later
+	bool bBasicsCovered = false; // something else is up where the card is, and it has stood aside
+
+	// Walking on while a line of chat is typed: the arrows the chat box has handed on, and when the last came.
+	bool bChatLeft = false;
+	bool bChatRight = false;
+	double ChatTurnAt = 0.0;
+	bool bCruiseSaid = false; // the line about walking on while typing has been said this launch
+	bool bChatPinned = false;
 	bool bNewsAsking = false;// the look on arriving has been asked of the server and has no answer yet
 	double NewsClosedAt = 0.0;
 

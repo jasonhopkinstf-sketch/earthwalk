@@ -61,6 +61,18 @@ public:
 
 	/** While true (chat box open), movement and look keys are ignored. */
 	bool bTyping = false;
+	/** While true it is the chat box that has the keys, and nothing else: the walk may carry on under it, and the arrow keys it hands on still turn the player. */
+	bool bChatting = false;
+	/**
+	 * The walk carries on by itself: a line of chat begun while walking does not mean standing still (the
+	 * cruise of server/public/js/player.js). A hand on W, A, S or D ends it, and so does being put somewhere else.
+	 */
+	void SetCruise(bool bOn) { bCruise = bOn; }
+	bool IsCruising() const { return bCruise; }
+	/** The left and right arrows while a line of chat is typed: -1, 0 or 1. They turn the player, or the wheel of a car. */
+	void SetTypingTurn(float Turn) { TypingTurn = Turn; }
+	/** For tests: W is being held down for the player (-EWWalk). */
+	bool IsAutoWalking() const { return bAutoWalk; }
 
 	// ---- riding (UEarthCompany decides what; this is how the player moves while on it)
 
@@ -221,6 +233,8 @@ private:
 	float StartFlyMeters = 0.f;
 	bool bHandsOff = false;
 	bool bAutoWalk = false;
+	bool bCruise = false;
+	float TypingTurn = 0.f;
 	bool bShotWithUI = false;
 	bool bStartLookPending = false;
 	FRotator StartLook = FRotator::ZeroRotator;

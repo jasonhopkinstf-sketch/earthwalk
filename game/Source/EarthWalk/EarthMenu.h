@@ -84,6 +84,13 @@ public:
 	 * `bFirst` is the once it is offered unasked to somebody new, which says where to find it again.
 	 */
 	void ShowAnimals(bool bShow, const FString& Mine = FString(), bool bFirst = false);
+	/**
+	 * The first steps for somebody new (EarthBasics.h): a card at the top of the screen with which step it is
+	 * ("First steps: 2 of 6", or nothing when they are done), what to try, and a faint line under it.
+	 */
+	void ShowBasics(bool bShow, const FString& Count = FString(), const FString& Text = FString(), const FString& Foot = FString());
+	/** While something else is up where that card is (the menu, a question, the passport), it stands aside, and comes back afterwards. */
+	void CoverBasics(bool bCover);
 	TSharedPtr<SEditableTextBox> GetAskInput() const { return AskInput; }
 
 	/**
@@ -125,6 +132,11 @@ private:
 	TSharedPtr<SBorder> NewsPanel;
 	TSharedPtr<SBorder> ChoicePanel;
 	TSharedPtr<SBorder> AnimalPanel;
+	TSharedPtr<SBorder> BasicsPanel;
+	bool bBasicsShown = false;
+	bool bBasicsCovered = false;
+	// The card of the first steps: dark, with a yellow line round it.
+	FSlateRoundedBoxBrush BasicsBrush = FSlateRoundedBoxBrush(FLinearColor(FColor(22, 28, 38, 240)), 14.f, FLinearColor(FColor(245, 197, 24)), 2.f);
 	// The card of the animal the player is now: a yellow line round it.
 	FButtonStyle OnButton = FButtonStyle()
 		.SetNormal(FSlateRoundedBoxBrush(FLinearColor(FColor(245, 197, 24, 40)), 8.f, FLinearColor(FColor(245, 197, 24)), 2.f))

@@ -30,6 +30,7 @@ import { Showcase } from "./showcase.js";
 import { Talk } from "./talk.js";
 import { findAction, Menu } from "./menu.js";
 import { GUIDE_QUESTIONS, quickReplies } from "./actions.js";
+import { BASICS, BASICS_DONE, BASICS_FOOT, Basics } from "./basics.js";
 import { GuideChat } from "./guide.js";
 import { MiniMap } from "./minimap.js";
 import { WorldMap } from "./worldmap.js";
@@ -374,6 +375,33 @@ function besideSpot(beside) {
   return { lat: beside.lat, lon: beside.lon + 2.5 / (111320 * Math.cos((beside.lat * Math.PI) / 180)) };
 }
 
+// The first steps for somebody new (basics.js): a card under the name of the place, with one thing to try at a time.
+const basics = new Basics();
+const basicsBox = $("basics");
+let basicsHide = 0;
+function showBasics() {
+  clearTimeout(basicsHide);
+  const line = (cls, text) => { const div = document.createElement("div"); div.className = cls; div.textContent = text; return div; };
+  const step = basics.step;
+  basicsBox.classList.toggle("done", !step);
+  basicsBox.replaceChildren(...(step
+    ? [line("count", `First steps: ${basics.at + 1} of ${BASICS.length}`), line("text", step.web ?? step.text), line("foot", BASICS_FOOT)]
+    : [line("text", BASICS_DONE), line("foot", '"The basics, step by step" in the Tab menu shows these again.')]));
+  basicsBox.hidden = false;
+  if (!step) basicsHide = setTimeout(() => { basicsBox.hidden = true; }, 8000);
+}
+function beginBasics() {
+  basics.begin();
+  save({ basics: "seen" });
+  showBasics();
+}
+/** On to the next of the first steps: the one that was up is done, or skipped (Backspace). */
+function nextBasics() {
+  if (!basics.on) return;
+  basics.next();
+  showBasics();
+}
+
 function start(me) {
   started = true;
   $("join").hidden = true;
@@ -398,6 +426,8 @@ function start(me) {
     : "Welcome to EarthWalk. Click the view to look around, walk with W, A, S and D, and press Tab to see everything you can do.");
   setInterval(tickSlow, 100);
   renderer.setAnimationLoop(frame);
+  // Somebody who has never played is shown the first steps, once ("?basics" shows them whoever it is, "?nobasics" nobody).
+  if (params.has("basics") || (fresh && saved.basics === undefined && !params.has("nobasics"))) setTimeout(beginBasics, 2500);
   // What is new since last time, a few seconds after arriving: once the world is on the screen.
   if (!params.has("nonews")) setTimeout(() => void openNews(true), 8000);
 }
@@ -493,6 +523,8 @@ function lookUpWhere(here) {
 let slowTicks = 0;
 function tickSlow() {
   slowTicks++;
+  if (basics.on && basics.tick({ yaw: player.yaw, x: player.position.x, z: player.position.z, dt: 0.1, onFoot: player.onFoot && !player.waitingForGround,
+    flying: player.flying && player.onFoot, riding: !!riding.mine, chatting: document.activeElement === say, menu: menu.open })) nextBasics();
   skyTick();
   // A flight says where the world is wanted (flight.js): ahead of a low one, and only at the two ends of a high one.
   world.update(flight.loadAt() ?? player.position);
@@ -568,9 +600,18 @@ const typingNow = () => {
   const at = document.activeElement;
   return !!at && (at.tagName === "TEXTAREA" || (at.tagName === "INPUT" && !/^(radio|checkbox|button|submit)$/.test(at.type)));
 };
+let cruiseSaid = false; // the line about walking on while typing has been said this visit
 function syncTyping() {
   const typing = typingNow() || !!menu.choosing || !!worldmap?.open; // (a choice that is up has the keyboard too, and the world map)
-  if (typing && !player.typing) player.keys.clear();
+  if (typing && !player.typing) {
+    // A line of chat begun while walking: the walk carries on (the mouse still steers), so that talking does not mean standing still.
+    if (document.activeElement === say && player.keys.has("KeyW") && !player.keys.has("KeyS") && !player.cruise) {
+      player.cruise = 1;
+      if (!cruiseSaid) notice("You keep walking while you type. The left and right arrows steer (and the mouse), the down arrow stops you and the up arrow sets you off again.");
+      cruiseSaid = true;
+    }
+    player.keys.clear();
+  }
   player.typing = typing;
 }
 document.addEventListener("focusin", syncTyping);
@@ -826,6 +867,7 @@ const KEYS = {
   KeyZ: toggleStrip,
   KeyM: cycleMap,
   KeyN: () => worldmap.toggle(), // the world map: look round, and choose a place to go
+  Backspace: nextBasics, // skip the one of the first steps that is up
 };
 say.addEventListener("keydown", (e) => {
   if (e.code !== "Enter" && e.code !== "NumpadEnter") return;
@@ -939,6 +981,7 @@ async function command(name, arg) {
     notice("    (/animal by itself, or the My animal button, shows the six to pick from; your passport, P, has them too)");
     notice("/invite   get a link to send to someone (how to join, and into your room)        /where   show your coordinates");
     notice("/fly   toggle flying (also the F key; Space and C go up and down)        /login   /logout");
+    notice("/basics   the first steps again, one at a time        (typing a line while you walk, you keep walking: the arrows steer, stop and start you)");
     notice("/sound on or /sound off   the animals' voices, car horns and tractors");
     notice("/time real   the real sun and moon over wherever you are, by the clock there: morning, noon, evening, and a bright");
     notice("    night with the moon as it really is        /time day   always daytime        /time night (or morning, noon, sunset)   try one out");
@@ -1089,6 +1132,8 @@ async function command(name, arg) {
     notice(key === "avatar" ? `You are ${/^[aeiou]/.test(hello.avatar) ? "an" : "a"} ${hello.avatar} now.` : "Saved. Reconnecting...");
     if (key === "avatar" && riding.mine) riding.off(); // step down first: the change is a quick leaving and coming back
     meetup.connect(hello);
+  } else if (name === "basics") {
+    beginBasics(); // the first steps, from the first again
   } else if (name === "about") {
     // The page for somebody new (welcome.html): what the world is, and what there is to explore and do in it.
     window.open("/welcome.html", "_blank", "noopener");
@@ -1154,4 +1199,4 @@ addEventListener("pagehide", () => {
 
 // For the automated tests and for poking around in the browser console.
 // (`step` draws one frame and `tick` does the ten-times-a-second work: for a page in the background, where the browser does neither on time.)
-window.earthwalk = { worldmap, daynight, weather, skyTick, flight, frames, step: frame, tick: tickSlow, goChoose, menu, guide, menuAction, openTalk, talkSay, openNews, minimap, look, ink, sky, scene, camera, renderer, world, player, meetup, avatars, life, traffic, riding, talk, orders, houses, people, decor, lunch, train, care, garden, taxis, pets, treasure, garage, races, play, sounds, showcase, command, isStarted: () => started };
+window.earthwalk = { worldmap, daynight, weather, skyTick, flight, frames, step: frame, tick: tickSlow, goChoose, menu, guide, menuAction, openTalk, talkSay, openNews, minimap, look, ink, sky, scene, camera, renderer, world, player, meetup, avatars, life, traffic, riding, talk, orders, houses, people, decor, lunch, train, care, garden, taxis, pets, treasure, garage, races, play, sounds, showcase, command, basics, isStarted: () => started };

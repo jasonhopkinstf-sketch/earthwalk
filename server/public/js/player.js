@@ -62,6 +62,8 @@ export class Player {
     this.grounded = false;
     this.waitingForGround = true;
     this.typing = false; // set while the chat box has focus
+    this.cruise = 0; // 1 while the walk carries on by itself: started by typing a line while walking, stopped by a hand on W, A, S or D
+    this.chatKeys = new Set(); // the left and right arrows held in the chat box: they turn the player while a line is typed
     this.keys = new Set();
     /** What the player is riding and steering (riding.js): { speed, seat, afloat }. `position` is then the seat, not the feet. */
     this.mount = null;
@@ -104,13 +106,24 @@ export class Player {
     camera.rotation.order = "YXZ";
 
     addEventListener("keydown", (e) => {
-      if (this.typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (this.typing) {
+        // While a line of chat is being typed the arrow keys are the player's, not the line's: up keeps the walk
+        // going, down stops it, and left and right turn (Home, End and Backspace still mend the line).
+        if (e.target?.id === "say" && e.code.startsWith("Arrow")) {
+          if (e.code === "ArrowUp" || e.code === "ArrowDown") this.cruise = e.code === "ArrowUp" ? 1 : 0;
+          else this.chatKeys.add(e.code);
+          e.preventDefault();
+        }
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === "KeyW" || e.code === "KeyA" || e.code === "KeyS" || e.code === "KeyD") this.cruise = 0; // a hand on the keys again
       this.keys.add(e.code);
       if (e.code === "KeyF" && !e.repeat) { if (this.flight) this.flight.takeOver(); else this.setFlying(!this.flying); }
       if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
     });
-    addEventListener("keyup", (e) => this.keys.delete(e.code));
-    addEventListener("blur", () => this.keys.clear());
+    addEventListener("keyup", (e) => { this.keys.delete(e.code); this.chatKeys.delete(e.code); });
+    addEventListener("blur", () => { this.keys.clear(); this.chatKeys.clear(); });
 
     // Click to capture the mouse; dragging also looks around where capture is unavailable.
     let dragging = false;
@@ -194,6 +207,7 @@ export class Player {
     this.position.set(0, this.position.y, 0);
     this.velocityY = 0;
     this.waitingForGround = true;
+    this.cruise = 0;
   }
 
   /** The first thing a camera must not go behind along a ray: a wall, a bridge, or a ceiling of the house the player is in. Null for nothing. */
@@ -374,7 +388,12 @@ export class Player {
       if (turn || tilt) this.looks++;
       this.turn(turn * 1.8 * dt);
       this.pitch = Math.min(1.5, Math.max(-1.5, this.pitch + tilt * 1.2 * dt));
+      this.chatKeys.clear();
     }
+    // Typing a line of chat: the arrows held in the chat box turn the player, or at the wheel of a car steer it.
+    const chatTurn = this.typing ? (this.chatKeys.has("ArrowRight") ? 1 : 0) - (this.chatKeys.has("ArrowLeft") ? 1 : 0) : 0;
+    const atWheel = !!this.mount && !!this.car;
+    if (chatTurn && !atWheel) this.turn(chatTurn * 1.8 * dt);
 
     if (this.flight) {
       // Nothing to do: flight.js has put us where the flight has got to.
@@ -388,8 +407,9 @@ export class Player {
         this.waitingForGround = false;
       }
     } else {
-      const forward = this.typing ? 0 : (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0);
-      const strafe = this.typing ? 0 : (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
+      // (Typing a line of chat, the walk carries on if it was under way: this.cruise.)
+      const forward = this.typing ? this.cruise : ((k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0)) || this.cruise;
+      const strafe = this.typing ? (atWheel ? chatTurn : 0) : (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
       const fast = k.has("ShiftLeft") || k.has("ShiftRight");
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);

@@ -343,6 +343,7 @@ public:
 						.Font(Font)
 						.HintText(FText::FromString(TEXT("Press Enter to chat. Tab shows everything you can do. Esc twice to quit.")))
 						.ClearKeyboardFocusOnCommit(true)
+						.OnKeyDownHandler(this, &SEarthWalkOverlay::HandleChatKey)
 						.OnTextCommitted(this, &SEarthWalkOverlay::HandleCommitted)
 					]
 				]
@@ -1250,11 +1251,43 @@ public:
 		ChatColumn->SetVisibility(bChatInteractive ? EVisibility::Visible : EVisibility::HitTestInvisible);
 	}
 
+	/** An arrow key let go in the chat box comes up to here: the turn it was making stops. */
+	virtual FReply OnKeyUp(const FGeometry& Geometry, const FKeyEvent& Event) override
+	{
+		const FKey Key = Event.GetKey();
+		if (bChatInteractive && (Key == EKeys::Left || Key == EKeys::Right))
+		{
+			if (AEarthWalkHUD* Hud = Owner.Get())
+			{
+				Hud->ChatArrow(Key, false);
+			}
+		}
+		return SCompoundWidget::OnKeyUp(Geometry, Event);
+	}
+
 private:
+	/**
+	 * The arrow keys while a line of chat is typed are the player's, not the line's: up keeps the walk
+	 * going, down stops it, left and right turn. (Home, End and Backspace still mend the line.)
+	 */
+	FReply HandleChatKey(const FGeometry&, const FKeyEvent& Event)
+	{
+		const FKey Key = Event.GetKey();
+		if (Key == EKeys::Up || Key == EKeys::Down || Key == EKeys::Left || Key == EKeys::Right)
+		{
+			if (AEarthWalkHUD* Hud = Owner.Get())
+			{
+				Hud->ChatArrow(Key, true);
+			}
+			return FReply::Handled();
+		}
+		return FReply::Unhandled();
+	}
+
 	void HandleCommitted(const FText& Text, ETextCommit::Type How)
 	{
 		AEarthWalkHUD* Hud = Owner.Get();
-		if (!Hud)
+		if (!Hud || (How != ETextCommit::OnEnter && Hud->IsChatPinned())) // (a test holds the box open in a window that is not in front)
 		{
 			return;
 		}
@@ -1865,6 +1898,68 @@ void AEarthWalkHUD::Tick(float DeltaSeconds)
 		}
 	}
 
+	// Somebody new (no home, and nowhere they left off) is shown the first steps, once (Basics in the settings):
+	// when the news card and the animals have been put away, and not over anything else. -EWBasicsShow shows them
+	// whoever it is, and -EWBasics=seen nobody: for tests.
+	if (!bBasicsChecked && bAnimalOffered && !bAnimalsOpen && !bNewsOpen && FPlatformTime::Seconds() - StartedAt > 12.0 && FPlatformTime::Seconds() - NewsClosedAt > 1.0
+		&& !Typing() && !bMenuOpen && !bPassportOpen && !bShowsOpen && !(Lunch && Lunch->IsOpen()) && !(House && House->IsOpen()) && !(Care && Care->IsOpen()))
+	{
+		bBasicsChecked = true;
+		FString Seen;
+		if (FParse::Param(FCommandLine::Get(), TEXT("EWBasicsShow")) || (FEarthWalkConfig::StartedAsNewcomer() && !FEarthWalkConfig::HasOverride(TEXT("Basics"), Seen)))
+		{
+			BeginBasics();
+		}
+	}
+	if (const AEarthWalkCharacter* Learner = Basics.IsOn() ? Cast<AEarthWalkCharacter>(PC->GetPawn()) : nullptr)
+	{
+		// What the player is doing just now: the step that is up is ticked off by doing it.
+		const UEarthCompany* Rides = Company();
+		const FVector At = Learner->GetActorLocation();
+		FEarthBasicsNow Now;
+		Now.Yaw = FMath::DegreesToRadians(PC->GetControlRotation().Yaw);
+		Now.X = At.Y / 100.0;
+		Now.Z = -At.X / 100.0;
+		Now.Dt = DeltaSeconds;
+		Now.bRiding = Rides && Rides->IsRiding();
+		Now.bOnFoot = !Now.bRiding && !Learner->GetMount() && !Learner->IsCarried() && !Learner->IsWaitingForGround();
+		Now.bFlying = Learner->IsFlying() && Now.bOnFoot;
+		Now.bChatting = bChatOpen;
+		Now.bMenu = bMenuOpen;
+		if (Basics.Tick(Now) || (!Typing() && PC->WasInputKeyJustPressed(EKeys::BackSpace)))
+		{
+			NextBasics();
+		}
+	}
+	// The card stands aside for anything else that is up in the middle of the screen, and the line that says
+	// they are all done waits to be seen.
+	const bool bCovered = bAskOpen || bChoiceOpen || bAnimalsOpen || bNewsOpen || bMenuOpen || bPassportOpen || bShowsOpen || (WorldMap && WorldMap->IsOpen())
+		|| (Lunch && Lunch->IsOpen()) || (House && House->IsOpen()) || (Care && Care->IsOpen());
+	if (bCovered != bBasicsCovered && Menu.IsValid())
+	{
+		bBasicsCovered = bCovered;
+		Menu->CoverBasics(bCovered);
+	}
+	if (bCovered && BasicsDoneAt > 0.0)
+	{
+		BasicsDoneAt = FPlatformTime::Seconds();
+	}
+	if (!Basics.IsOn() && BasicsDoneAt > 0.0 && FPlatformTime::Seconds() - BasicsDoneAt > 8.0)
+	{
+		BasicsDoneAt = 0.0;
+		Basics.Stop();
+		ShowBasics();
+	}
+	// The left and right arrows of the chat box turn the player while a line is typed.
+	if (AEarthWalkCharacter* Typist = Cast<AEarthWalkCharacter>(PC->GetPawn()))
+	{
+		if (FPlatformTime::Seconds() - ChatTurnAt > 1.2)
+		{
+			bChatLeft = bChatRight = false;
+		}
+		Typist->SetTypingTurn(bChatOpen ? (bChatRight ? 1.f : 0.f) - (bChatLeft ? 1.f : 0.f) : 0.f);
+	}
+
 	// -EWMenu opens the menu by itself a few seconds in, for pictures.
 	if (!bMenuTested && FPlatformTime::Seconds() - StartedAt > 11.0)
 	{
@@ -2426,9 +2521,21 @@ void AEarthWalkHUD::OpenChat()
 	}
 	CloseShows(); // the list and the chat box both want the number keys
 	bChatOpen = true;
+	bChatLeft = bChatRight = false;
 	if (AEarthWalkCharacter* Character = Cast<AEarthWalkCharacter>(PC->GetPawn()))
 	{
+		// A line begun while walking: the walk carries on, so that talking does not mean standing still.
+		if (!Character->IsCruising() && !Character->bTyping && (PC->IsInputKeyDown(EKeys::W) || Character->IsAutoWalking()) && !PC->IsInputKeyDown(EKeys::S))
+		{
+			Character->SetCruise(true);
+			if (!bCruiseSaid)
+			{
+				AddLine(TEXT("You keep walking while you type. The left and right arrows steer, the down arrow stops you and the up arrow sets you off again."), NoticeColor);
+			}
+			bCruiseSaid = true;
+		}
 		Character->bTyping = true;
+		Character->bChatting = true;
 	}
 	Overlay->SetHitTestable(true);
 	FInputModeGameAndUI Mode;
@@ -2456,8 +2563,74 @@ void AEarthWalkHUD::CloseChat()
 		if (AEarthWalkCharacter* Character = Cast<AEarthWalkCharacter>(PC->GetPawn()))
 		{
 			Character->bTyping = bShowsOpen || bAnimalsOpen; // "/show" or "/animal" has just put its list up: the number keys are its own
+			Character->bChatting = false;
+			Character->SetTypingTurn(0.f);
 		}
+		bChatLeft = bChatRight = false;
 		ApplyGameInputMode(PC);
+	}
+}
+
+void AEarthWalkHUD::ChatArrow(const FKey& Key, bool bDown)
+{
+	const APlayerController* PC = GetOwningPlayerController();
+	AEarthWalkCharacter* Character = PC ? Cast<AEarthWalkCharacter>(PC->GetPawn()) : nullptr;
+	if (!bChatOpen || !Character)
+	{
+		return;
+	}
+	if (Key == EKeys::Up || Key == EKeys::Down)
+	{
+		if (bDown)
+		{
+			Character->SetCruise(Key == EKeys::Up);
+		}
+		return;
+	}
+	(Key == EKeys::Left ? bChatLeft : bChatRight) = bDown;
+	ChatTurnAt = FPlatformTime::Seconds(); // (a held key says so again and again; one whose letting go was missed is forgotten: Tick)
+}
+
+void AEarthWalkHUD::BeginBasics()
+{
+	Basics.Begin();
+	BasicsDoneAt = 0.0;
+	FEarthWalkConfig::Save(TEXT("Basics"), TEXT("seen"));
+	ShowBasics();
+}
+
+void AEarthWalkHUD::NextBasics()
+{
+	if (!Basics.IsOn())
+	{
+		return;
+	}
+	if (Basics.Next())
+	{
+		BasicsDoneAt = FPlatformTime::Seconds();
+	}
+	ShowBasics();
+}
+
+void AEarthWalkHUD::ShowBasics()
+{
+	if (!Menu.IsValid())
+	{
+		return;
+	}
+	if (const EarthBasics::FStep* Step = Basics.Step())
+	{
+		Menu->ShowBasics(true, FString::Printf(TEXT("First steps: %d of %d"), Basics.Index() + 1, EarthBasics::Count), Step->Text, EarthBasics::Foot);
+		UE_LOG(LogTemp, Display, TEXT("EarthWalk: tutorial: step %d of %d (%s)"), Basics.Index() + 1, EarthBasics::Count, Step->Id);
+	}
+	else if (Basics.Index() >= EarthBasics::Count)
+	{
+		Menu->ShowBasics(true, FString(), EarthBasics::Done, TEXT("\"The basics, step by step\" in the Tab menu shows these again."));
+		UE_LOG(LogTemp, Display, TEXT("EarthWalk: tutorial: all %d done"), EarthBasics::Count);
+	}
+	else
+	{
+		Menu->ShowBasics(false);
 	}
 }
 
@@ -3546,6 +3719,63 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 	{
 		OpenNews(false);
 	}
+	else if (Command == TEXT("basics"))
+	{
+		BeginBasics(); // the first steps, from the first again
+	}
+	else if (Command == TEXT("basicsskip"))
+	{
+		NextBasics(); // the Backspace key: for tests
+	}
+	else if (Command == TEXT("chatopen"))
+	{
+		bChatPinned = true;
+		OpenChat(); // the Enter key: for tests
+	}
+	else if (Command == TEXT("chatclose"))
+	{
+		bChatPinned = false;
+		CloseChat();
+	}
+	else if (Command == TEXT("chatkey"))
+	{
+		// "chatkey up", "chatkey left", "chatkey left off": an arrow key in the chat box, pressed or let go. For tests.
+		// "chatkey real left" sends the key the way the keyboard does, to whatever has the keys: the chat box, if it is open.
+		FString Asked = Argument.ToLower();
+		const bool bReal = Asked.RemoveFromStart(TEXT("real "));
+		FString Which = Asked, Off;
+		const bool bOff = Asked.Split(TEXT(" "), &Which, &Off) && Off == TEXT("off");
+		const FKey Key = Which == TEXT("up") ? EKeys::Up : Which == TEXT("down") ? EKeys::Down : Which == TEXT("left") ? EKeys::Left : EKeys::Right;
+		if (!bReal)
+		{
+			ChatArrow(Key, !bOff);
+		}
+		else if (FSlateApplication::IsInitialized())
+		{
+			const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
+			const bool bTaken = bOff ? FSlateApplication::Get().ProcessKeyUpEvent(Event) : FSlateApplication::Get().ProcessKeyDownEvent(Event);
+			UE_LOG(LogTemp, Display, TEXT("EarthWalk: cruise: the %s arrow %s as the keyboard sends it: chat box has the keys %d, taken %d"), *Which, bOff ? TEXT("let go") : TEXT("pressed"),
+				Overlay.IsValid() && Overlay->GetInput()->HasKeyboardFocus() ? 1 : 0, bTaken ? 1 : 0);
+		}
+	}
+	else if (Command == TEXT("walkkey"))
+	{
+		// "walkkey on", "walkkey off": the W key held down, or let go. For tests.
+		if (Character)
+		{
+			Character->SetAutoWalk(Argument.ToLower() != TEXT("off"));
+		}
+	}
+	else if (Command == TEXT("cruiselog"))
+	{
+		// Where the player is and whether the walk is carrying on, into the log. For tests.
+		if (Character)
+		{
+			const FVector At = Character->GetActorLocation();
+			UE_LOG(LogTemp, Display, TEXT("EarthWalk: cruise: %s: chat %d, cruising %d, at %.1f east %.1f north, facing %.0f"), *Argument, bChatOpen ? 1 : 0, Character->IsCruising() ? 1 : 0,
+				At.Y / 100.0, At.X / 100.0, PC ? FRotator::ClampAxis(PC->GetControlRotation().Yaw) : 0.0);
+		}
+	}
 	else if (Command == TEXT("newsclose"))
 	{
 		CloseNews(); // the card's "Got it" button: for tests
@@ -3713,6 +3943,7 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 	else if (Command == TEXT("help"))
 	{
 		AddLine(TEXT("Tab   everything you can do, to click. The buttons along the bottom are the most used; Z hides them and brings them back."), NoticeColor);
+		AddLine(TEXT("/basics   the first steps again, one at a time        (typing a line while you walk, you keep walking: the arrows steer, stop and start you)"), NoticeColor);
 		AddLine(TEXT("C   your car comes to you (not while flying, when C is down)        X   a taxi: it asks where to, comes to you, and drives you there"), NoticeColor);
 		AddLine(TEXT("Q   ask the guide in plain words: where am I, what is near here, how do I get to the beach? Or type /guide and your question."), NoticeColor);
 		AddLine(TEXT("/tag   /hide   /herd   set up a game of tag, hide and seek, or a round-up where you stand. R joins, and starts yours. /tag stop leaves."), NoticeColor);

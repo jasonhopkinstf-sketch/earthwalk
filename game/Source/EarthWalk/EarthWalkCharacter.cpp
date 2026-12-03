@@ -367,6 +367,10 @@ void AEarthWalkCharacter::SetMount(const FEarthMount* InMount)
 		// Out of the car: looking the way it points, level.
 		PC->SetControlRotation(FRotator(0.0, FMath::RadiansToDegrees(Car.Heading), 0.0));
 	}
+	if (InMount != Mount)
+	{
+		bCruise = false; // on or off something: nothing carries on by itself
+	}
 	Mount = InMount;
 	SeatM = -1.0;
 	bHasGoodSpot = false;
@@ -442,8 +446,9 @@ void AEarthWalkCharacter::RideTick(float DeltaSeconds, APlayerController* PC)
 	const auto Down = [this, PC](const FKey& Key) { return !bHandsOff && !bTyping && PC->IsInputKeyDown(Key); };
 	// -EWWalk holds W down, and -EWSteer=<-1 to 1> holds the wheel over, for pictures of driving.
 	static const float TestSteer = []() { float Value = 0.f; FParse::Value(FCommandLine::Get(), TEXT("-EWSteer="), Value); return Value; }();
-	const float Forward = (Down(EKeys::W) || bAutoWalk ? 1.f : 0.f) - (Down(EKeys::S) ? 1.f : 0.f);
-	const float Right = (Down(EKeys::D) ? 1.f : 0.f) - (Down(EKeys::A) ? 1.f : 0.f) + (bAutoWalk ? TestSteer : 0.f);
+	// (A line of chat begun on the way: the ride carries on, bCruise, and at the wheel the arrow keys the chat box hands on steer.)
+	const float Forward = (Down(EKeys::W) || bAutoWalk || bCruise ? 1.f : 0.f) - (Down(EKeys::S) ? 1.f : 0.f);
+	const float Right = (Down(EKeys::D) ? 1.f : 0.f) - (Down(EKeys::A) ? 1.f : 0.f) + (bAutoWalk ? TestSteer : 0.f) + (bChatting && IsDriving() ? TypingTurn : 0.f);
 	bSteering = Forward != 0.f || Right != 0.f;
 	// Being taken somewhere: the mount finds its own way until the rider steers.
 	const bool bAuto = !bSteering && bAutopilot;
@@ -688,6 +693,7 @@ void AEarthWalkCharacter::TeleportToGeo(double Lat, double Lon)
 		Earth->SetOrigin(Lat, Lon);
 		SetActorLocation(FVector(0, 0, GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
 		WaitForGround();
+		bCruise = false; // somewhere else altogether: the walk does not carry on from there
 	}
 }
 
@@ -725,8 +731,21 @@ void AEarthWalkCharacter::Tick(float DeltaSeconds)
 
 	// Looking around works even while the world is still loading. The mouse only looks while the
 	// left button is held, so a trackpad brush does not spin the view; the arrow keys always do.
+	if (bChatting && TypingTurn != 0.f && !IsDriving())
+	{
+		// A line of chat is being typed: the left and right arrows the chat box hands on still turn the player
+		// (at the wheel they steer the car: RideTick).
+		FRotator Look = PC->GetControlRotation();
+		Look.Yaw += TypingTurn * TurnDegreesPerSecond * DeltaSeconds;
+		PC->SetControlRotation(Look);
+	}
 	if (!bTyping && !bHandsOff)
 	{
+		// A hand on the keys again: the walk no longer carries on by itself.
+		if (bCruise && (PC->WasInputKeyJustPressed(EKeys::W) || PC->WasInputKeyJustPressed(EKeys::A) || PC->WasInputKeyJustPressed(EKeys::S) || PC->WasInputKeyJustPressed(EKeys::D)))
+		{
+			bCruise = false;
+		}
 		const UEarthWalkSettings* Settings = GetDefault<UEarthWalkSettings>();
 		FRotator Look = PC->GetControlRotation();
 		double Pitch = FRotator::NormalizeAxis(Look.Pitch);
@@ -979,6 +998,13 @@ void AEarthWalkCharacter::Tick(float DeltaSeconds)
 
 	if (bTyping)
 	{
+		// A line of chat begun while walking: the walk carries on the way the player looks, at the pace it had.
+		if (bCruise)
+		{
+			const FRotator Look = PC->GetControlRotation();
+			AddMovementInput(FRotator(bFlying ? Look.Pitch : 0.0, Look.Yaw, 0.0).Vector(), 1.f);
+			bSteering = true;
+		}
 		return;
 	}
 
@@ -1004,7 +1030,7 @@ void AEarthWalkCharacter::Tick(float DeltaSeconds)
 	Movement->MaxWalkSpeed = (bRunningNow ? RunSpeed : WalkSpeed) * (bPep ? 1.12f : 1.f) * PlayBoost; // full of beans; and "it" at tag
 	Movement->MaxFlySpeed = bRunningNow ? FastFlySpeed : FlySpeed;
 
-	const float Forward = (Down(EKeys::W) || bAutoWalk ? 1.f : 0.f) - (Down(EKeys::S) ? 1.f : 0.f);
+	const float Forward = (Down(EKeys::W) || bAutoWalk || bCruise ? 1.f : 0.f) - (Down(EKeys::S) ? 1.f : 0.f);
 	const float Right = (Down(EKeys::D) ? 1.f : 0.f) - (Down(EKeys::A) ? 1.f : 0.f);
 	bSteering = Forward != 0.f || Right != 0.f;
 	const FRotator Look = PC->GetControlRotation();

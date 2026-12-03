@@ -103,6 +103,7 @@ export class Riding {
       p.carried = true; // the train, or the friend who is steering, moves me
     } else {
       p.mount = mount;
+      p.cruise = 0; // on something: nothing carries on by itself
       p.travelled = 0;
       if (from) {
         p.position.x = from.x;
@@ -131,6 +132,7 @@ export class Riding {
     const side = this.mine.sp === "train" ? 3.5 : 1.6; // step down to the right
     this.mine = null;
     p.mount = null;
+    p.cruise = 0;
     p.carried = false;
     if (p.view) p.setView(0);
     if (p.car) { p.yaw = p.car.heading; p.pitch = 0; p.car = null; }

@@ -83,6 +83,7 @@ namespace
 		{ TEXT("map"), TEXT("The game"), TEXT("The little map: bigger, or hidden"), TEXT("The map in the corner: friends, doors, trains, cars and where you are going."), TEXT("M"), TEXT(""), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("strip"), TEXT("The game"), TEXT("Buttons on, or off"), TEXT("The row of buttons along the bottom of the screen."), TEXT("Z"), TEXT(""), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("about"), TEXT("The game"), TEXT("New here? What you can do"), TEXT("Opens a page about what EarthWalk is, and everything there is to explore and do in it."), TEXT(""), TEXT("about"), TEXT(""), TEXT(""), TEXT("") },
+		{ TEXT("basics"), TEXT("The game"), TEXT("The basics, step by step"), TEXT("Six short things to try, one at a time: look round, walk, fly, ride, chat and find your way."), TEXT(""), TEXT("basics"), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("news"), TEXT("The game"), TEXT("What's new"), TEXT("What has been added to EarthWalk lately."), TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("help"), TEXT("The game"), TEXT("Every typed command"), TEXT("Lists the slash commands in the chat window, for those who like typing."), TEXT(""), TEXT("help"), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("suggest"), TEXT("The game"), TEXT("Suggest something..."), TEXT("Tell the people who make EarthWalk what you would like in it."), TEXT(""), TEXT("suggest"), TEXT("What would you like to see in the game?"), TEXT("more animals to ride"), TEXT("") },
@@ -463,6 +464,15 @@ void SEarthMenu::Construct(const FArguments&, AEarthWalkHUD* InOwner)
 			.Padding(FMargin(22.f, 16.f, 22.f, 16.f))
 			.Visibility(EVisibility::Collapsed)
 		]
+		// The first steps for somebody new (EarthBasics.h): one thing to try at a time, under the name of the place
+		// and under where a stamp just earned is shown for its few seconds.
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0.f, 188.f, 0.f, 0.f)
+		[
+			SAssignNew(BasicsPanel, SBorder)
+			.BorderImage(&BasicsBrush)
+			.Padding(FMargin(22.f, 10.f, 22.f, 11.f))
+			.Visibility(EVisibility::Collapsed)
+		]
 		// "Change my animal": the six on cards, in the middle of the screen.
 		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
 		[
@@ -621,6 +631,37 @@ void SEarthMenu::ShowChoice(bool bShow, const FString& Title, const FString& Sub
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 10.f)[Option(1, TEXT("F"), TEXT("Fly there and watch"), FlyAbout)]
 			+ SVerticalBox::Slot().AutoHeight()[Line(TEXT("Click one, or press its yellow key. Esc to change your mind."), TEXT("Regular"), 11, DimColor)]
 		]);
+}
+
+void SEarthMenu::ShowBasics(bool bShow, const FString& Count, const FString& Text, const FString& Foot)
+{
+	// (It never takes a click: the world under it is still the player's.)
+	bBasicsShown = bShow;
+	BasicsPanel->SetVisibility(bShow && !bBasicsCovered ? EVisibility::HitTestInvisible : EVisibility::Collapsed);
+	if (!bShow)
+	{
+		return;
+	}
+	const auto Centred = [](const FString& Words, const TCHAR* Face, int32 Size, const FLinearColor& Color)
+	{
+		const TSharedRef<STextBlock> Block = Line(Words, Face, Size, Color, 500.f);
+		Block->SetJustification(ETextJustify::Center);
+		return Block;
+	};
+	const TSharedRef<SVerticalBox> Lines = SNew(SVerticalBox);
+	if (!Count.IsEmpty())
+	{
+		Lines->AddSlot().AutoHeight().HAlign(HAlign_Center)[Centred(Count.ToUpper(), TEXT("Bold"), 11, GoldColor)];
+	}
+	Lines->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 3.f, 0.f, 4.f)[Centred(Text, TEXT("Bold"), 16, FLinearColor::White)];
+	Lines->AddSlot().AutoHeight().HAlign(HAlign_Center)[Centred(Foot, TEXT("Regular"), 11, DimColor)];
+	BasicsPanel->SetContent(SNew(SBox).WidthOverride(500.f)[Lines]);
+}
+
+void SEarthMenu::CoverBasics(bool bCover)
+{
+	bBasicsCovered = bCover;
+	BasicsPanel->SetVisibility(bBasicsShown && !bCover ? EVisibility::HitTestInvisible : EVisibility::Collapsed);
 }
 
 void SEarthMenu::ShowAnimals(bool bShow, const FString& Mine, bool bFirst)
