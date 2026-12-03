@@ -11,6 +11,15 @@ export interface NewsEntry { version: string; date: string; title: string; items
 
 export const NEWS: NewsEntry[] = [
   {
+    version: "0.2.55", date: "2026-12-03", title: "A calmer walk, and your animal by its picture",
+    items: [
+      { text: "Characters walk and run more calmly: about two steps a second at a walk, softer arm swings, a little bounce, and a lean as they set off." },
+      { text: "Farm and wild animals take calmer steps too, the small ones most of all." },
+      { text: "A My animal button shows the six animals as pictures. Click one, or press its number, and you are that animal. Nothing to type." },
+      { text: "The first time you start the game it asks which animal you would like to be. You will see it once after this update too.", in: "windows" },
+    ],
+  },
+  {
     version: "0.2.54", date: "2026-12-02", title: "Join with one link, and cars on the bridges",
     items: [
       { text: "New here? One link shows how to join: make a login with Google, play in a browser, or get the Windows game. \"Invite somebody\" copies it." },
