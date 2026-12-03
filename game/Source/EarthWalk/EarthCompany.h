@@ -42,6 +42,9 @@ public:
 
 	/** The E key: hop off, or hop on whatever is nearest; at a front door with nothing to ride, go in or out. */
 	void KeyRide();
+	/** For tests: hover (flying) so far up beside the nearest standing thing of this kind; and the E key with its finding logged. */
+	void TestHoverBeside(const FString& Kind, double Up);
+	void TestRideKey();
 	/** Where the nearest house that can be gone into is, in words ("115 m to the north-east"); empty when none is loaded near here. */
 	FString NearestHouse() const;
 	/** The R key, or "/race" with a word: set a race up along the roads here, join one, start mine; "stop" leaves it. */

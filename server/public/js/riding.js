@@ -44,6 +44,8 @@ export const MOUNTS = {
   train: { seat: 3.5, name: "train", reach: 8 },
 };
 const REACH_M = 3;
+/** Flying no higher than this over the floor, E hops on what is beside me as if I stood there. */
+const FLY_REACH_M = 4;
 
 export class Riding {
   /**
@@ -72,6 +74,8 @@ export class Riding {
   /** The E key: hop off, or hop on whatever is nearest. */
   key() {
     if (this.mine) return this.off();
+    // Up in the air E has nothing to take hold of: say so, since nothing else would.
+    if (!this.near && !this.wanted && this.player.flying && !this.player.waitingForGround) return this.say("You are flying. Come down beside an animal or a car and press E there, or press F to land first.");
     if (this.wanted || !this.near || !this.meetup.joined) return;
     this.wanted = this.near;
     this.wantedAt = performance.now();
@@ -201,7 +205,10 @@ export class Riding {
 
     // ---- what would E hop on?
     this.near = null;
-    if (!me && !this.wanted && !p.flying && !p.waitingForGround) {
+    // Flying, the feet must be near the floor: hovering beside a taxi counts as standing beside it (E lands on it),
+    // and passing high over a street offers nothing.
+    const low = !p.flying || p.position.y - (world.floorAt(p.position.x, p.position.z, p.position.y) ?? world.groundHeight(p.position.x, p.position.z) ?? -Infinity) < FLY_REACH_M;
+    if (!me && !this.wanted && low && !p.waitingForGround) {
       let best = Infinity;
       const consider = (c) => {
         const mount = MOUNTS[c.sp];

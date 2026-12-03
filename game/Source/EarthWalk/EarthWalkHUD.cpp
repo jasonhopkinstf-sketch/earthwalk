@@ -4121,6 +4121,26 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 			Character->SetFlying(!Character->IsFlying());
 		}
 	}
+	else if (Command == TEXT("hoverbeside"))
+	{
+		// "hoverbeside car 2": flying, two metres up, beside the nearest standing car. For tests.
+		FString Kind, Up;
+		if (!Argument.Split(TEXT(" "), &Kind, &Up))
+		{
+			Kind = Argument;
+		}
+		if (UEarthCompany* Friends = Company())
+		{
+			Friends->TestHoverBeside(Kind.ToLower(), Up.IsEmpty() ? 1.5 : FCString::Atod(*Up));
+		}
+	}
+	else if (Command == TEXT("ridekey"))
+	{
+		if (UEarthCompany* Friends = Company())
+		{
+			Friends->TestRideKey(); // the E key: for tests
+		}
+	}
 	else if ((Command == TEXT("name") || Command == TEXT("room") || Command == TEXT("server") || Command == TEXT("code")) && !Argument.IsEmpty())
 	{
 		const TCHAR* Key = Command == TEXT("name") ? TEXT("Name") : Command == TEXT("room") ? TEXT("Room") : Command == TEXT("server") ? TEXT("Server") : TEXT("Code");

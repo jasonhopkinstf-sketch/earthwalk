@@ -53,6 +53,8 @@ namespace
 		{ TEXT("train"), 0.0, 3.5, TEXT("train"), 8.0, false },
 	};
 	constexpr double ReachM = 3.0;
+	// Flying no higher than this over the floor, E hops on what is beside me as if I stood there.
+	constexpr double FlyReachM = 4.0;
 
 	// ---- talk.js
 	struct FCalled
@@ -449,6 +451,13 @@ void UEarthCompany::KeyRide()
 		return;
 	}
 	UEarthWalkNet* Room = Net.Get();
+	const AEarthWalkCharacter* Me = Player.Get();
+	if (!bNear && !bWanted && Me && Me->IsFlying() && !Me->IsWaitingForGround())
+	{
+		// Up in the air E has nothing to take hold of: say so, since nothing else would.
+		Notice(TEXT("You are flying. Come down beside an animal or a car and press E there, or press F to land first."));
+		return;
+	}
 	if (bWanted || !bNear || !Room || !Room->IsConnected())
 	{
 		return;
@@ -457,6 +466,50 @@ void UEarthCompany::KeyRide()
 	bWanted = true;
 	WantedAt = FPlatformTime::Seconds();
 	Room->SendRide(Near.Thing, Near.Sp);
+}
+
+/** For tests: hovers the player (flying) so far above the ground two metres south of the nearest thing of this kind. */
+void UEarthCompany::TestHoverBeside(const FString& Kind, double Up)
+{
+	AEarthWalkCharacter* Me = Player.Get();
+	const AEarthLife* Life = World.IsValid() ? World->GetLife() : nullptr;
+	double Px = 0.0, Pz = 0.0;
+	if (!Me || !Life || !PlayerAt(Px, Pz))
+	{
+		return;
+	}
+	const FEarthThing* Found = nullptr;
+	double Best = TNumericLimits<double>::Max();
+	const TArray<FEarthThing>* const Lists[] = { &Life->GetRideable(), &Mounts };
+	for (const TArray<FEarthThing>* List : Lists)
+	{
+		for (const FEarthThing& Candidate : *List)
+		{
+			const double D = std::hypot(Candidate.X - Px, Candidate.Z - Pz);
+			if (Candidate.Sp == Kind && !Candidate.bMoving && D < Best)
+			{
+				Best = D;
+				Found = &Candidate;
+			}
+		}
+	}
+	double Ground = 0.0;
+	if (!Found || !World->TerrainHeightAt(Found->X, Found->Z + 2.0, Ground))
+	{
+		UE_LOG(LogTemp, Display, TEXT("EarthWalk: company: nothing of kind %s standing near here to hover beside"), *Kind);
+		return;
+	}
+	Me->SetFlying(true);
+	Me->PlaceFeetAt(SceneToEngine(Found->X, Ground + Up, Found->Z + 2.0));
+	UE_LOG(LogTemp, Display, TEXT("EarthWalk: company: hovering %.1f m up beside %s %u, %.0f m from where I was"), Up, *Found->Sp, Found->Thing, Best);
+}
+
+/** For tests: the E key, with what it found to do written to the log. */
+void UEarthCompany::TestRideKey()
+{
+	const AEarthWalkCharacter* Me = Player.Get();
+	UE_LOG(LogTemp, Display, TEXT("EarthWalk: company: E pressed: flying %d, something to hop on %d (%s), on something %d"), Me && Me->IsFlying() ? 1 : 0, bNear ? 1 : 0, bNear ? *Near.Sp : TEXT("-"), Mine.bOn ? 1 : 0);
+	KeyRide();
 }
 
 void UEarthCompany::OnRideFail()
@@ -488,6 +541,7 @@ void UEarthCompany::OnRide(const FEarthRide& Ride)
 	MineMount = Mount;
 	MineK = bFrom ? From.K : 0;
 	Lost = 0.0;
+	const bool bFlew = Me->IsFlying(); // hopped on from a low hover: down onto its back, from a little higher than a walker would be
 	Me->SetFlying(false);
 	const bool bTrain = Ride.Sp == TEXT("train");
 	if (bTrain || Ride.Seat > 0)
@@ -507,7 +561,7 @@ void UEarthCompany::OnRide(const FEarthRide& Ride)
 			double Ground = 0.0;
 			const FVector Here = Me->FeetLocation();
 			const bool bGround = GroundFor(FString(), From.X, From.Z, Ground);
-			if (!bGround || FMath::Abs(Ground - Here.Z / 100.0) < 3.0)
+			if (!bGround || FMath::Abs(Ground - Here.Z / 100.0) < (bFlew ? FlyReachM + 2.0 : 3.0))
 			{
 				Me->PlaceFeetAt(SceneToEngine(From.X, bGround ? Ground + 0.3 : Here.Z / 100.0, From.Z));
 			}
@@ -741,7 +795,16 @@ void UEarthCompany::RidingFrame(double Dt, double T)
 	// ---- what would E hop on?
 	bNear = false;
 	double Px = 0.0, Pz = 0.0;
-	if (!Mine.bOn && !bWanted && !Me->IsFlying() && !Me->IsWaitingForGround() && PlayerAt(Px, Pz))
+	// Flying, the feet must be near the floor: hovering beside a taxi counts as standing beside it (E lands
+	// on it), and passing high over a street offers nothing.
+	bool bLow = true;
+	if (!Mine.bOn && !bWanted && Me->IsFlying() && !Me->IsWaitingForGround() && PlayerAt(Px, Pz))
+	{
+		const double Feet = Me->FeetLocation().Z / 100.0;
+		double Floor = 0.0;
+		bLow = GroundFor(FString(), Px, Pz, Floor, Feet) && Feet - Floor < FlyReachM;
+	}
+	if (!Mine.bOn && !bWanted && bLow && !Me->IsWaitingForGround() && PlayerAt(Px, Pz))
 	{
 		double Best = TNumericLimits<double>::Max();
 		const auto Consider = [&](const FEarthThing& Candidate)
