@@ -278,12 +278,13 @@ function join() {
     room: $("room").value.trim() || "family",
     avatar: animals.querySelector("input:checked").value,
     code: $("code").value.trim(),
+    by: (params.get("by") ?? "").trim().slice(0, 64),
   };
   if (!hello.name && !account) return;
   joinError.textContent = "";
   $("go").disabled = true;
   $("go").textContent = "Joining...";
-  save(hello);
+  save({ name: hello.name, room: hello.room, avatar: hello.avatar, code: hello.code });
   world.code = hello.code;
   meetup.connect(hello);
 }
@@ -365,18 +366,33 @@ meetup.addEventListener("stamp", (e) => notice(`${e.detail.kind === "country" ? 
 meetup.addEventListener("home", (e) => { if (e.detail) notice(`Home set to ${e.detail.name}. You will start there next time.`); });
 
 // ---------------------------------------------------------------- the world
+/** Where somebody new first stands when there is nobody to appear beside: the shore at Westhaven in Auckland, facing the Harbour Bridge (a compass heading). The Windows game has the same in DefaultGame.ini. */
+const START = { lat: -36.83585, lon: 174.74943, yaw: 335, name: "Westhaven in Auckland, New Zealand, looking at the Harbour Bridge" };
+/** A few steps east of the person a newcomer appears beside (`beside` of the welcome); null when nobody is about. */
+function besideSpot(beside) {
+  if (!beside || !Number.isFinite(beside.lat) || !Number.isFinite(beside.lon) || Math.abs(beside.lat) > 85) return null;
+  return { lat: beside.lat, lon: beside.lon + 2.5 / (111320 * Math.cos((beside.lat * Math.PI) / 180)) };
+}
+
 function start(me) {
   started = true;
   $("join").hidden = true;
   $("hud").hidden = false;
   $("people").hidden = !me.signedIn;
   history.replaceState(null, "", location.pathname); // keep the access code out of the address bar
-  // Where to appear: the link's coordinates, else the account's home, else where this device left off, else Paris.
+  // Where to appear: the link's coordinates, else the account's home, else where this device left off. Somebody with
+  // none of those is new: they appear beside whoever invited them (or whoever is in their room), and with nobody
+  // about, on the shore at Westhaven in Auckland, looking at the Harbour Bridge (START).
   const home = me.home;
-  const lat = parseFloat(params.get("lat") ?? home?.lat ?? saved.lat ?? "48.8583");
-  const lon = parseFloat(params.get("lon") ?? home?.lon ?? saved.lon ?? "2.2945");
-  player.travelTo(Number.isFinite(lat) ? lat : 48.8583, Number.isFinite(lon) ? lon : 2.2945);
+  const fresh = !params.has("lat") && !home && saved.lat === undefined;
+  const beside = fresh ? besideSpot(me.beside) : null;
+  const lat = parseFloat(params.get("lat") ?? home?.lat ?? saved.lat ?? beside?.lat ?? START.lat);
+  const lon = parseFloat(params.get("lon") ?? home?.lon ?? saved.lon ?? beside?.lon ?? START.lon);
+  player.travelTo(Number.isFinite(lat) ? lat : START.lat, Number.isFinite(lon) ? lon : START.lon);
+  if (fresh && !beside) player.yaw = (START.yaw * Math.PI) / 180;
   if (home && !params.has("lat")) notice(`Starting at home: ${home.name}.`);
+  if (beside) notice(`You have landed beside ${me.beside.name}.`);
+  else if (fresh) notice(`You are at ${START.name}. "Go to..." at the bottom of the screen takes you anywhere on Earth.`);
   notice(me.signedIn
     ? "Welcome back. Tab shows everything you can do."
     : "Welcome to EarthWalk. Click the view to look around, walk with W, A, S and D, and press Tab to see everything you can do.");
@@ -1114,6 +1130,9 @@ async function command(name, arg) {
     // It brings them into this room, and carries the access code that lets them make their login.
     const link = new URL("/join", location.origin);
     link.searchParams.set("room", meetup.me?.room ?? saved.room ?? "family");
+    // Who sent it: somebody new who comes in by this link appears beside me, if I am in the room then.
+    const by = meetup.me?.personId ?? meetup.me?.name;
+    if (by) link.searchParams.set("by", by);
     if (world.code) link.searchParams.set("code", world.code);
     try {
       await navigator.clipboard.writeText(link.href);

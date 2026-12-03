@@ -813,6 +813,19 @@ void UEarthWalkNet::Logout()
 	Connect();
 }
 
+bool UEarthWalkNet::TakePendingBeside(double& OutLat, double& OutLon, FString& OutName)
+{
+	if (!bBesidePending)
+	{
+		return false;
+	}
+	bBesidePending = false;
+	OutLat = BesideLat;
+	OutLon = BesideLon;
+	OutName = BesideName;
+	return true;
+}
+
 bool UEarthWalkNet::TakePendingHome(double& OutLat, double& OutLon, FString& OutName)
 {
 	if (!bHomePending || !Home.bSet)
@@ -1529,6 +1542,17 @@ void UEarthWalkNet::HandleMessage(const FString& Message)
 		const TSharedPtr<FJsonObject>* House = nullptr;
 		MyHouse = Json->TryGetObjectField(TEXT("house"), House) ? *House : TSharedPtr<FJsonObject>();
 		OnHouse.Broadcast(true);
+
+		MyPersonId.Reset();
+		Json->TryGetStringField(TEXT("personId"), MyPersonId);
+		// Somebody already here to appear beside, for a newcomer: once a launch.
+		const TSharedPtr<FJsonObject>* Beside = nullptr;
+		if (bFirstWelcome && Json->TryGetObjectField(TEXT("beside"), Beside) && (*Beside)->TryGetNumberField(TEXT("lat"), BesideLat) && (*Beside)->TryGetNumberField(TEXT("lon"), BesideLon)
+			&& FMath::Abs(BesideLat) <= 85.0 && FMath::Abs(BesideLon) <= 180.0)
+		{
+			BesideName = (*Beside)->GetStringField(TEXT("name"));
+			bBesidePending = true;
+		}
 
 		Home = FEarthHome();
 		if (bSignedIn)

@@ -1891,8 +1891,27 @@ void AEarthWalkHUD::Tick(float DeltaSeconds)
 		LookUpWhere(WhereKey, WhereLat, WhereLon);
 	}
 
-	// A signed-in player's home wins over wherever this device started, once per launch.
 	UEarthWalkNet* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UEarthWalkNet>() : nullptr;
+	// Somebody new, with no home and nowhere they left off, appears beside whoever is in their room: a few steps
+	// east of them. With nobody about they stay where they started, on the shore at Westhaven.
+	double BesideLat = 0.0, BesideLon = 0.0;
+	FString BesideName;
+	if (Net && Net->TakePendingBeside(BesideLat, BesideLon, BesideName) && FEarthWalkConfig::StartedAsNewcomer())
+	{
+		if (AEarthWalkCharacter* Character = Cast<AEarthWalkCharacter>(PC->GetPawn()))
+		{
+			AddLine(FString::Printf(TEXT("You have landed beside %s."), *BesideName), NoticeColor);
+			Character->TeleportToGeo(BesideLat, BesideLon + 2.5 / (111320.0 * FMath::Cos(FMath::DegreesToRadians(BesideLat))));
+			UE_LOG(LogTemp, Display, TEXT("EarthWalk: start: somebody new, landed beside %s"), *BesideName);
+		}
+	}
+	else if (!bStartSaid && Net && Net->IsConnected() && FEarthWalkConfig::StartedAsNewcomer())
+	{
+		AddLine(TEXT("You are at Westhaven in Auckland, New Zealand, looking at the Harbour Bridge. \"Go to...\" at the bottom of the screen takes you anywhere on Earth."), NoticeColor);
+		UE_LOG(LogTemp, Display, TEXT("EarthWalk: start: somebody new, with nobody to land beside"));
+	}
+	bStartSaid = bStartSaid || (Net && Net->IsConnected());
+	// A signed-in player's home wins over wherever this device started, once per launch.
 	double HomeLat = 0.0, HomeLon = 0.0;
 	FString HomeName;
 	if (Net && Net->TakePendingHome(HomeLat, HomeLon, HomeName))
@@ -3798,6 +3817,12 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 		}
 		const FString RoomNow = Net && !Net->GetRoom().IsEmpty() ? Net->GetRoom() : FEarthWalkConfig::Room();
 		Link += FString::Printf(TEXT("/join?room=%s"), *FGenericPlatformHttp::UrlEncode(RoomNow));
+		// Who sent it (my account's id, or my name as a guest): somebody new who comes in by it appears beside me, if I am in the room then.
+		const FString By = Net && !Net->GetPersonId().IsEmpty() ? Net->GetPersonId() : Net ? Net->GetMyName() : FString();
+		if (!By.IsEmpty())
+		{
+			Link += FString::Printf(TEXT("&by=%s"), *FGenericPlatformHttp::UrlEncode(By));
+		}
 		const FString Shown = Link;
 		const FString Code = FEarthWalkConfig::SharedCode();
 		if (!Code.IsEmpty())

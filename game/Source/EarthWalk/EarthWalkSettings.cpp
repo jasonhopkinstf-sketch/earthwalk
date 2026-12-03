@@ -101,11 +101,39 @@ bool FEarthWalkConfig::Home(double& OutLat, double& OutLon, FString& OutName)
 	return FMath::Abs(OutLat) <= 85.0 && FMath::Abs(OutLon) <= 180.0;
 }
 
+bool FEarthWalkConfig::StartedAsNewcomer()
+{
+	static const bool bNew = []()
+	{
+		if (FParse::Param(FCommandLine::Get(), TEXT("EWNewcomer")))
+		{
+			return true;
+		}
+		double Lat = 0.0, Lon = 0.0;
+		FString Name, LatText, LonText;
+		if (IsSignedIn() && Home(Lat, Lon, Name))
+		{
+			return false;
+		}
+		return !(Lookup(TEXT("Lat"), LatText) && Lookup(TEXT("Lon"), LonText) && FMath::Abs(FCString::Atod(*LatText)) <= 85.0 && FMath::Abs(FCString::Atod(*LonText)) <= 180.0);
+	}();
+	return bNew;
+}
+
+double FEarthWalkConfig::StartYaw()
+{
+	return GetDefault<UEarthWalkSettings>()->StartYaw;
+}
+
 void FEarthWalkConfig::StartLocation(double& OutLat, double& OutLon)
 {
 	const UEarthWalkSettings* Settings = GetDefault<UEarthWalkSettings>();
 	OutLat = Settings->StartLatitude;
 	OutLon = Settings->StartLongitude;
+	if (StartedAsNewcomer())
+	{
+		return; // (-EWNewcomer: the default, whatever is saved)
+	}
 
 	// A signed-in player starts at home. The per-device memory below is kept for guests.
 	double HomeLat = 0.0, HomeLon = 0.0;

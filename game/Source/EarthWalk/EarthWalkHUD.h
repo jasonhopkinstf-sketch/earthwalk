@@ -184,7 +184,8 @@ private:
 	void OpenNews(bool bOnlyNew);
 	bool bNewsOpen = false;
 	bool bNewsChecked = false;
-	bool bNewsAsking = false; // the look on arriving has been asked of the server and has no answer yet
+	bool bStartSaid = false; // somebody new has been told where they are standing
+	bool bNewsAsking = false;// the look on arriving has been asked of the server and has no answer yet
 	double NewsClosedAt = 0.0;
 
 	TSharedPtr<SEarthMenu> Menu;

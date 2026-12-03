@@ -141,6 +141,10 @@ test("an invite link from either game is the join page, with the room and the ac
   assert.match(main, /new URL\("\/join", location\.origin\)/);
   const hud = await readFile(new URL("../../game/Source/EarthWalk/EarthWalkHUD.cpp", import.meta.url), "utf8");
   assert.match(hud, /TEXT\("\/join\?room=%s"\)/);
+  // Both say who sent it, and the page hands that on to the game: somebody new appears beside them.
+  assert.match(main, /link\.searchParams\.set\("by", by\)/);
+  assert.match(hud, /TEXT\("&by=%s"\)/);
+  assert.match(await readFile(new URL("../public/js/join.js", import.meta.url), "utf8"), /play\.searchParams\.set\("by", by\)/);
   // The page takes the code off its address as soon as it has it, and hands it on only to the sign-in.
   const join = await readFile(new URL("../public/js/join.js", import.meta.url), "utf8");
   assert.match(join, /history\.replaceState\(null, "", location\.pathname\)/);

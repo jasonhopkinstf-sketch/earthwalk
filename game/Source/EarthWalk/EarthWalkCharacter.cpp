@@ -114,6 +114,11 @@ void AEarthWalkCharacter::BeginPlay()
 	const bool bYaw = FParse::Value(FCommandLine::Get(), TEXT("-EWYaw="), StartLook.Yaw);
 	const bool bPitch = FParse::Value(FCommandLine::Get(), TEXT("-EWPitch="), StartLook.Pitch);
 	bStartLookPending = bYaw || bPitch;
+	if (!bYaw && FEarthWalkConfig::StartedAsNewcomer())
+	{
+		StartLook.Yaw = FEarthWalkConfig::StartYaw(); // somebody new at the default place faces what it is there to show
+		bStartLookPending = true;
+	}
 }
 
 void AEarthWalkCharacter::RefreshFigure()

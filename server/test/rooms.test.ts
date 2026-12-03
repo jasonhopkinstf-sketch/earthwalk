@@ -290,3 +290,30 @@ test("the browser's cookie stands in for the token in hello", async () => {
     server.close();
   }
 });
+
+test("somebody arriving is told who to appear beside: whoever invited them, else whoever was there first", async () => {
+  const s = await start();
+  const hello = async (name: string, more: Msg = {}) => {
+    const c = client(s.url);
+    await c.open;
+    c.send({ t: "hello", name, room: "friends", ...more });
+    return { c, welcome: await c.next("welcome") };
+  };
+  try {
+    const first = await hello("Ana");
+    assert.equal(first.welcome.beside, undefined); // nobody is here yet
+    // Somebody who is in the room but has not said where they are cannot be appeared beside.
+    assert.equal((await hello("Early")).welcome.beside, undefined);
+    first.c.send({ t: "pos", lat: -36.8312, lon: 174.7965, alt: 3, yaw: 0 });
+    const ben = await hello("Ben");
+    assert.deepEqual(ben.welcome.beside, { name: "Ana", lat: -36.8312, lon: 174.7965, invited: false });
+    ben.c.send({ t: "pos", lat: 48.8583, lon: 2.2945, alt: 35, yaw: 0 });
+    await first.c.next("peers"); // (where Ben is has reached the room)
+    // Ben's invite link names him: his guest lands beside him, not beside whoever came first.
+    assert.deepEqual((await hello("Cy", { by: "ben" })).welcome.beside, { name: "Ben", lat: 48.8583, lon: 2.2945, invited: true });
+    // A link from somebody who is not here now: beside whoever was there first.
+    assert.equal((await hello("Di", { by: "nobody" })).welcome.beside.name, "Ana");
+  } finally {
+    s.stop();
+  }
+});

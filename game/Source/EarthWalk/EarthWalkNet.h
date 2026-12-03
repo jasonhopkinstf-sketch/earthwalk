@@ -444,6 +444,13 @@ public:
 	 * so the player can be taken home when the game did not already start there.
 	 */
 	bool TakePendingHome(double& OutLat, double& OutLon, FString& OutName);
+	/**
+	 * After the first welcome of a launch, somebody already in the room to appear beside (the welcome's
+	 * `beside`), if there was anybody. Returns true once; it is for a newcomer with no place of their own.
+	 */
+	bool TakePendingBeside(double& OutLat, double& OutLon, FString& OutName);
+	/** My account's id when signed in, else empty: it goes on my invite links, so that whoever comes by one appears beside me. */
+	const FString& GetPersonId() const { return MyPersonId; }
 
 	FOnEarthChat OnChat;
 	FOnEarthNotice OnNotice;
@@ -517,6 +524,11 @@ private:
 	bool bDenied = false;
 	bool bFirstWelcome = true;
 	bool bHomePending = false;
+	bool bBesidePending = false;
+	double BesideLat = 0.0;
+	double BesideLon = 0.0;
+	FString BesideName;
+	FString MyPersonId;
 	FTSTicker::FDelegateHandle RetryHandle;
 
 	// Server time minus this PC's time, in milliseconds, and the round trip of the measurement behind it.

@@ -64,9 +64,10 @@ export class Meetup extends EventTarget {
     const ws = new WebSocket(`${scheme}//${location.host}/v1/ws`);
     this.ws = ws;
     ws.addEventListener("open", () => {
-      const { name, room, avatar, code } = this.hello;
+      const { name, room, avatar, code, by } = this.hello;
       // `tz` is how far this clock is ahead of UTC, in minutes: the day's tasks turn over at the player's own midnight.
-      ws.send(JSON.stringify({ t: "hello", room, ...(name ? { name } : {}), ...(avatar ? { avatar } : {}), ...(code ? { token: code } : {}), tz: -new Date().getTimezoneOffset() }));
+      // `by` is who sent the invite link this player came in by: a newcomer is offered a place beside them.
+      ws.send(JSON.stringify({ t: "hello", room, ...(name ? { name } : {}), ...(avatar ? { avatar } : {}), ...(code ? { token: code } : {}), ...(by ? { by } : {}), tz: -new Date().getTimezoneOffset() }));
     });
     ws.addEventListener("message", (e) => {
       if (this.ws !== ws) return;
@@ -254,7 +255,7 @@ export class Meetup extends EventTarget {
     switch (msg.t) {
       case "welcome": {
         this.joined = true;
-        this.me = { id: msg.id, name: msg.name, room: msg.room, avatar: msg.avatar, signedIn: !!msg.signedIn, personId: msg.personId ?? null, home: msg.home ?? null };
+        this.me = { id: msg.id, name: msg.name, room: msg.room, avatar: msg.avatar, signedIn: !!msg.signedIn, personId: msg.personId ?? null, home: msg.home ?? null, beside: msg.beside ?? null };
         this.peers.clear();
         for (const p of msg.peers ?? []) {
           this.peers.set(p.id, { name: p.name, avatar: p.avatar ?? "fox", lat: p.lat, lon: p.lon, alt: p.alt ?? 0, yaw: p.yaw ?? 0, hasPosition: typeof p.lat === "number", ride: p.ride ?? null, pet: p.pet ?? null, hat: p.hat ?? null });

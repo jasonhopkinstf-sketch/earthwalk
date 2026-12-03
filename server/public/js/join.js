@@ -1,7 +1,7 @@
 // The join page (join.html): how to make a login, play in a browser, and get the Windows game. It is the page
 // to hand to somebody new. An invite link is this page's address with the server's access code on it
 // (`/join?code=...&room=...`): the code is what lets a new Google account make its login (docs/PROTOCOL.md,
-// "Accounts"), and the room is where the person who sent it plays.
+// "Accounts"), the room is where the person who sent it plays, and `by` is who that was (the newcomer appears beside them).
 //
 // The code is taken off the address as soon as the page has it, so that it does not sit in the address bar or
 // get copied on by accident, and is kept for this tab only.
@@ -16,8 +16,9 @@ let kept = {};
 try { kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "{}") ?? {}; } catch { kept = {}; }
 const code = (params.get("code") ?? kept.code ?? "").trim().slice(0, 128);
 const room = (params.get("room") ?? kept.room ?? "").trim().slice(0, 32);
+const by = (params.get("by") ?? kept.by ?? "").trim().slice(0, 64);
 const refused = params.get("signin") === "not-invited";
-try { sessionStorage.setItem(KEPT, JSON.stringify({ code, room })); } catch { /* a browser that keeps nothing: the link still works once */ }
+try { sessionStorage.setItem(KEPT, JSON.stringify({ code, room, by })); } catch { /* a browser that keeps nothing: the link still works once */ }
 if (location.search) history.replaceState(null, "", location.pathname);
 
 /** Off to Google, and back to this page afterwards. `withCode`: the access code that lets a new account in. */
@@ -45,6 +46,7 @@ for (const el of document.querySelectorAll(".site")) el.textContent = location.h
 // ---- where "Play now" goes: the room of whoever sent the link, and (for a guest) the code with it, as an invite link always has
 const play = new URL("/", location.origin);
 if (room) play.searchParams.set("room", room);
+if (by) play.searchParams.set("by", by);
 
 const [health, me, installer] = await Promise.all([
   fetch("/health").then((r) => r.json()).catch(() => ({})),

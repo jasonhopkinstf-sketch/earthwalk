@@ -30,11 +30,16 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Player")
 	FString Room = TEXT("family");
 
+	/** Where somebody new first stands when there is nobody to appear beside: the shore at Westhaven in Auckland. */
 	UPROPERTY(Config, EditAnywhere, Category = "World")
-	double StartLatitude = 48.8583;
+	double StartLatitude = -36.83585;
 
 	UPROPERTY(Config, EditAnywhere, Category = "World")
-	double StartLongitude = 2.2945;
+	double StartLongitude = 174.74943;
+
+	/** The compass heading they face there: at the Harbour Bridge. */
+	UPROPERTY(Config, EditAnywhere, Category = "World")
+	double StartYaw = 335.0;
 
 	/** How many chunks (each roughly 400-600 m) to keep loaded in every direction. */
 	UPROPERTY(Config, EditAnywhere, Category = "World", meta = (ClampMin = 1, ClampMax = 6))
@@ -132,6 +137,14 @@ struct FEarthWalkConfig
 	static bool Home(double& OutLat, double& OutLon, FString& OutName);
 	/** Where to appear: the signed-in account's home, else where this device left off, else the project default. */
 	static void StartLocation(double& OutLat, double& OutLon);
+	/**
+	 * True when this launch began at the project default: the player has no home and nowhere they left off, so
+	 * they are new. (Worked out once, at the first call: the place they stand is saved soon after.) -EWNewcomer
+	 * says so for one run whatever is saved, for tests.
+	 */
+	static bool StartedAsNewcomer();
+	/** The compass heading a newcomer faces at the project default. */
+	static double StartYaw();
 
 	/**
 	 * Saves a per-player override. Keys: Server, Name, Avatar, Room, Code, Token, HomeLat, HomeLon,

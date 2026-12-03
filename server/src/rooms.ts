@@ -373,8 +373,15 @@ export class Rooms {
           lat: 0, lon: 0, alt: 0, yaw: 0, hasPos: false, dirty: false, chatTimes: [], home: person.home ?? null, ride: null, talkTimes: [], taxiAt: 0, pet: null, hat: null, houseAt: 0, lesson: null, trickAt: 0, guideLast: null, guideTurns: [], guideTakeAt: 0, onward: null,
         };
         clearTimeout(helloTimer);
+        // Somebody to appear beside, for a newcomer with no place of their own: whoever sent their invite link (`by`, that
+        // person's id, or their name when they play as a guest) if they are here, else whoever has been in the room longest.
+        const by = clean(msg.by, 64).toLowerCase();
+        const placed = [...r.members.values()].filter((m) => m.hasPos);
+        const inviter = by ? placed.find((m) => m.personId?.toLowerCase() === by) ?? placed.find((m) => m.name.toLowerCase() === by) : undefined;
+        const beside = inviter ?? placed[0];
         send({
           t: "welcome", id: me.id, name: me.name, avatar: me.avatar, room: roomName,
+          ...(beside ? { beside: { name: beside.name, lat: beside.lat, lon: beside.lon, invited: beside === inviter } } : {}),
           peers: [...r.members.values()].map((m) => ({ id: m.id, name: m.name, avatar: m.avatar, ...(m.hasPos ? { lat: m.lat, lon: m.lon, alt: m.alt, yaw: m.yaw } : {}), ...(m.ride ? { ride: m.ride } : {}), ...(m.pet ? { pet: m.pet } : {}), ...(m.hat ? { hat: m.hat } : {}) })),
           left: [...r.left.values()].filter((l) => l.until > Date.now()),
           orders: [...r.orders.values()].filter((o) => o.until > Date.now()),
