@@ -270,6 +270,25 @@ $("name").value = saved.name ?? "";
 $("room").value = params.get("room") ?? saved.room ?? "family";
 $("code").value = params.get("code") ?? saved.code ?? "";
 const joinError = $("join-error");
+/** The start page: the rooms with people in them, to click, under the room's name. (Asked with the access code, or as whoever is signed in.) */
+async function showRoomsNow() {
+  const box = $("rooms-now");
+  const code = $("code").value.trim();
+  const found = await fetch("/v1/rooms", { headers: code ? { Authorization: `Bearer ${code}` } : {} }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const rooms = Array.isArray(found?.rooms) ? found.rooms.filter((r) => typeof r?.room === "string") : [];
+  box.hidden = !rooms.length;
+  box.replaceChildren(...(rooms.length ? [Object.assign(document.createElement("span"), { textContent: "People are in:" })] : []), ...rooms.slice(0, 8).map((r) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = `${r.room} (${r.names.join(", ")}${r.n > r.names.length ? ` +${r.n - r.names.length}` : ""})`;
+    b.title = `Go into "${r.room}"`;
+    b.classList.toggle("on", $("room").value.trim().toLowerCase() === r.room);
+    b.addEventListener("click", () => { $("room").value = r.room; for (const other of box.querySelectorAll("button")) other.classList.toggle("on", other === b); });
+    return b;
+  }));
+}
+void showRoomsNow();
+$("code").addEventListener("change", () => void showRoomsNow());
 if (params.get("signin") === "not-invited") {
   joinError.textContent = "That Google account is not invited yet. Enter the access code below and sign in again, or ask whoever runs the server to invite you.";
 }
@@ -347,6 +366,42 @@ meetup.addEventListener("welcome", (e) => {
   for (const line of history) addLine(line.text, "", line.name);
 });
 meetup.addEventListener("people", (e) => showPeople(e.detail));
+
+// ---------------------------------------------------------------- rooms, and friends for the maps
+
+/** A room and who is in it, in a line: "garden: Pat, Sam and 2 more". */
+const roomLine = (r) => `${r.room}: ${r.names.join(", ")}${r.n > r.names.length ? ` and ${r.n - r.names.length} more` : ""}`;
+/** The rooms to offer for "Change room...": those with people in them now, then the ones I have been in before. */
+function roomChoices() {
+  const mine = meetup.me?.room;
+  const live = meetup.roomList.filter((r) => r.room !== mine);
+  const been = (saved.rooms ?? []).filter((room) => room !== mine && !meetup.roomList.some((r) => r.room === room));
+  return [...live.map((r) => ({ label: roomLine(r), answer: r.room })), ...been.map((room) => ({ label: `${room}: nobody there now`, answer: room }))];
+}
+/** The other rooms with people in them, said once after arriving: nobody should have to know a room's name to find it. */
+let roomsSaid = true;
+meetup.addEventListener("welcome", (e) => {
+  roomsSaid = false;
+  const room = e.detail.me.room;
+  save({ rooms: [room, ...(saved.rooms ?? []).filter((r) => r !== room)].slice(0, 6) });
+  // My friends for the maps: once the server knows where I am, and again whenever I have gone some way.
+  friendsAt = null;
+});
+meetup.addEventListener("rooms", (e) => {
+  if (roomsSaid || !started) return;
+  roomsSaid = true;
+  const others = e.detail.filter((r) => r.room !== meetup.me?.room);
+  if (others.length) notice(`Other rooms with people in them now: ${others.map(roomLine).join("; ")}. Tab, then "Change room...", lists them to click.`);
+});
+let friendsAt = null;
+setInterval(() => {
+  if (!started || !meetup.me || player.waitingForGround) return;
+  const p = player.position;
+  if (friendsAt && Math.hypot(p.x - friendsAt.x, p.z - friendsAt.z) < 300) return;
+  friendsAt = { x: p.x, z: p.z };
+  // (A moment after the first position has gone to the server, so that the nearest are the ones sent.)
+  setTimeout(() => meetup.requestFriends(), 1500);
+}, 2000);
 const passport = new Passport({ panel: $("passport"), toast: $("stamp"), meetup, animal: (id) => void command("animal", id), goHome: () => houses.goHome() });
 // The progress bar, above the hearts: a click on it opens the passport.
 const progressBar = new ProgressBar({ bar: $("progress"), meetup, open: () => { if (!passport.open) passport.toggle(); } });
@@ -686,7 +741,8 @@ function menuAction(id) {
   if (action.ask) {
     passport.close();
     showcase.close();
-    return menu.ask(action, id === "guide" ? GUIDE_QUESTIONS : []);
+    if (id === "room") meetup.requestRooms(); // (what is listed now is what was last heard: it is kept up as people come and go)
+    return menu.ask(action, id === "guide" ? GUIDE_QUESTIONS : id === "room" ? roomChoices() : []);
   }
   if (id === "ride") rideKey();
   else if (id === "talk") { if (!talkKey()) notice("There is nothing near enough to talk to. Walk up to an animal, a car, a tree or a house."); }
@@ -1101,6 +1157,11 @@ async function command(name, arg) {
       if (person) goToPerson(person);
       else problem(`Nobody called "${arg}" is here. Type /who to see who is around.`);
     }
+  } else if (name === "rooms") {
+    const mine = meetup.me?.room;
+    const others = meetup.roomList.filter((r) => r.room !== mine);
+    notice(others.length ? `Rooms with people in them: ${others.map(roomLine).join("; ")}. /room and a name goes into one, or Tab and "Change room...".` : `Nobody is in any other room just now. You are in "${mine}".`);
+    meetup.requestRooms();
   } else if (name === "who") {
     const names = [...meetup.peers.values()].map((p) => {
       // And how far off each is, as the crow flies.

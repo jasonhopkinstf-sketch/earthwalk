@@ -873,7 +873,9 @@ bool UEarthCompany::KeyTalk()
 	}
 	else
 	{
-		Room->SendTalk(To.Thing, To.Sp);
+		double Lat = 0.0, Lon = 0.0, Alt = 0.0;
+		World->WorldToGeo(SceneToEngine(To.X, 0.0, To.Z), Lat, Lon, Alt);
+		Room->SendTalk(To.Thing, To.Sp, FString(), true, Lat, Lon);
 	}
 	return true;
 }
@@ -3146,7 +3148,9 @@ void UEarthCompany::TestAids(double Dt)
 			}
 			To = Found;
 			bTalking = true;
-			Room->SendTalk(To.Thing, To.Sp);
+			double HelloLat = 0.0, HelloLon = 0.0, HelloAlt = 0.0;
+			World->WorldToGeo(SceneToEngine(To.X, 0.0, To.Z), HelloLat, HelloLon, HelloAlt);
+			Room->SendTalk(To.Thing, To.Sp, FString(), true, HelloLat, HelloLon);
 			UE_LOG(LogTemp, Display, TEXT("EarthWalk: company: said hello to %s %u"), *Found.Sp, Found.Thing);
 		}
 		else if (!TalkKind.IsEmpty())

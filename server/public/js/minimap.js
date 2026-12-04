@@ -15,7 +15,7 @@
 // `await earthwalk.minimap.cost()` in the console measures it again.
 
 import * as THREE from "three";
-import { DOOR_KINDS, EDGE, KINDS, LEGEND_H, LEGEND_ROWS, doorKind, SIDE, SPAN, goingWords, nextSize, place, raceMarks, sizeName, sizeNamed, sizeSaid } from "./mapmarks.js";
+import { DOOR_KINDS, EDGE, KINDS, LEGEND_H, LEGEND_ROWS, doorKind, heart, SIDE, SPAN, goingWords, nextSize, place, raceMarks, sizeName, sizeNamed, sizeSaid } from "./mapmarks.js";
 
 /** The picture is this much wider than what is shown, so the map can slide under a moving player until the next picture. */
 const SLACK = 1.28;
@@ -159,6 +159,13 @@ export class MiniMap {
       const at = world.geoToScene(peer.lat, peer.lon);
       marks.push({ kind: "friend", x: at.x, z: at.z, label: peer.name });
     }
+    // Things talked to, where they were last talked to. One that asked a favour is somebody to go back to: it is
+    // pointed to from the edge of the map, by name.
+    for (const f of meetup.friends) {
+      if (mine?.thing === f.thing) continue;
+      const at = world.geoToScene(f.lat, f.lon);
+      marks.push({ kind: "pal", x: at.x, z: at.z, label: f.name, point: !!f.favour });
+    }
     const car = me ? meetup.cars.get(me) : null;
     if (car && mine?.thing !== car.thing) {
       const at = drawn(car.thing) ?? world.geoToScene(car.lat, car.lon);
@@ -261,14 +268,14 @@ export class MiniMap {
       this.stroke(INK, 1);
     }
     // The rest are few, and stand out; and at the map's edge, pointing the way, what matters and is off it.
-    const order = (m) => (KINDS[m.kind].points ? 1 : 0);
+    const order = (m) => (KINDS[m.kind].points || m.point ? 1 : 0);
     for (const m of marks.filter((each) => !DOOR_KINDS.includes(each.kind) && each.kind !== "parked").sort((a, b) => order(a) - order(b))) {
       const at = place(m.kind, m.x - meX, m.z - meZ, side, span, m.point);
       if (!at) continue;
       const x = mid + at.x, y = mid + at.y;
       if (at.on) {
         this.symbol(m.kind, x, y);
-        if (m.label && (this.size === 2 || m.kind === "friend" || m.kind === "station")) this.words(m.label.slice(0, 18), x + (m.kind === "station" ? 15 : 10), y, "left");
+        if (m.label && (this.size === 2 || m.kind === "friend" || m.kind === "station" || m.point)) this.words(m.label.slice(0, 18), x + (m.kind === "station" ? 15 : 10), y, "left");
         continue;
       }
       // An arrowhead, pointing out.
@@ -278,7 +285,7 @@ export class MiniMap {
       pen.lineTo(x - at.ax * 5 + at.ay * 6, y - at.ay * 5 - at.ax * 6);
       this.stroke(INK, 7);
       this.stroke(KINDS[m.kind].colour, 4);
-      if (m.kind === "friend" && m.label) {
+      if ((m.kind === "friend" || m.kind === "pal") && m.label) {
         // The name, inside the arrow: read away from whichever side of the map the arrow is on.
         const align = at.ax < -0.4 ? "left" : at.ax > 0.4 ? "right" : "center";
         const nameX = align === "left" ? x + 11 : align === "right" ? x - 11 : Math.min(Math.max(x, EDGE + 40), EDGE + side - 40);
@@ -352,6 +359,7 @@ export class MiniMap {
     const half = k.wide / 2;
     pen.beginPath();
     if (k.shape === "square") pen.roundRect(x - half, y - half, k.wide, k.wide, k.wide > 8 ? 2.5 : 1);
+    else if (k.shape === "heart") heart(pen, x, y, half);
     else pen.arc(x, y, half, 0, Math.PI * 2);
     pen.fillStyle = k.colour;
     pen.fill();

@@ -1502,11 +1502,33 @@ void AEarthWalkHUD::BeginPlay()
 			}
 			// Back in the room (as another animal, perhaps): an open passport is drawn again from what the server now has.
 			UEarthWalkNet* Room = GetGameInstance() ? GetGameInstance()->GetSubsystem<UEarthWalkNet>() : nullptr;
+			if (Room && !Room->GetRoom().IsEmpty())
+			{
+				// The rooms I have been in are kept (the newest first, six of them), to offer again; and the other rooms with
+				// people in them are said once more.
+				FString Kept;
+				TArray<FString> Been;
+				if (FEarthWalkConfig::HasOverride(TEXT("Rooms"), Kept))
+				{
+					Kept.ParseIntoArray(Been, TEXT("|"));
+				}
+				Been.Remove(Room->GetRoom());
+				if (!Room->GetRoom().Contains(TEXT("|")))
+				{
+					Been.Insert(Room->GetRoom(), 0);
+				}
+				Been.SetNum(FMath::Min(Been.Num(), 6));
+				FEarthWalkConfig::Save(TEXT("Rooms"), FString::Join(Been, TEXT("|")));
+				bRoomsSaid = false;
+			}
 			if (Room && bPassportOpen)
 			{
 				Room->RequestJournal();
 			}
 		});
+		// Which rooms there are: nobody should have to know a room's name to find it.
+		RoomsHandle = Net->OnRooms.AddWeakLambda(this, [this]() { SayRooms(); });
+		SayRooms(); // (the list may be here already)
 	}
 
 	ApplyGameInputMode(GetOwningPlayerController());
@@ -1579,6 +1601,7 @@ void AEarthWalkHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		Net->OnGuide.Remove(GuideHandle);
 		Net->OnError.Remove(ErrorHandle);
 		Net->OnWelcome.Remove(WelcomeHandle);
+		Net->OnRooms.Remove(RoomsHandle);
 		Net->OnJournal.Remove(JournalHandle);
 		Net->OnStamp.Remove(StampHandle);
 	}
@@ -3112,7 +3135,16 @@ void AEarthWalkHUD::OpenAsk(const FString& Id)
 	// The guide's box has six questions ready to click (GUIDE_QUESTIONS in server/public/js/actions.js).
 	static const TArray<FString> GuideQuestions = { TEXT("Where am I?"), TEXT("What is near here?"), TEXT("What can I do here?"), TEXT("Is there a shop near here?"),
 		TEXT("Where is the nearest station?"), TEXT("How do I get to the beach?") };
-	Menu->ShowAsk(Action, Id == TEXT("guide") ? GuideQuestions : TArray<FString>());
+	TArray<FString> Choices, Answers;
+	if (Id == TEXT("guide"))
+	{
+		Choices = GuideQuestions;
+	}
+	else if (Id == TEXT("room"))
+	{
+		RoomChoices(Choices, Answers);
+	}
+	Menu->ShowAsk(Action, Choices, Answers);
 	FInputModeGameAndUI Mode;
 	Mode.SetWidgetToFocus(Menu->GetAskInput());
 	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
@@ -3837,7 +3869,7 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 		{
 			WorldMap->Go(Argument == TEXT("taxi") ? 0 : Argument == TEXT("fly") ? 1 : 2);
 		}
-		else if (Argument == TEXT("wheel") || Argument == TEXT("drag") || Argument == TEXT("click"))
+		else if (Argument == TEXT("wheel") || Argument == TEXT("drag") || Argument == TEXT("click") || Argument == TEXT("friend"))
 		{
 			WorldMap->TestMouse(Argument);
 		}
@@ -4157,6 +4189,10 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 	else if (Command == TEXT("who"))
 	{
 		ShowPeople();
+	}
+	else if (Command == TEXT("rooms"))
+	{
+		ShowRooms();
 	}
 	else if (Command == TEXT("login"))
 	{
@@ -4565,6 +4601,93 @@ static FString Ago(int64 WhenMs)
 	if (Minutes < 60) return FString::Printf(TEXT("%lld min ago"), Minutes);
 	if (Minutes < 48 * 60) return FString::Printf(TEXT("%lld h ago"), (Minutes + 30) / 60);
 	return FString::Printf(TEXT("%lld days ago"), (Minutes + 720) / 1440);
+}
+
+FString AEarthWalkHUD::RoomLine(const FEarthRoomRow& Row)
+{
+	const int32 More = Row.N - Row.Names.Num();
+	return FString::Printf(TEXT("%s: %s%s"), *Row.Room, *FString::Join(Row.Names, TEXT(", ")), More > 0 ? *FString::Printf(TEXT(" and %d more"), More) : TEXT(""));
+}
+
+TArray<FEarthRoomRow> AEarthWalkHUD::OtherRooms() const
+{
+	const UEarthWalkNet* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UEarthWalkNet>() : nullptr;
+	TArray<FEarthRoomRow> Others;
+	if (Net)
+	{
+		for (const FEarthRoomRow& Row : Net->GetRoomRows())
+		{
+			if (Row.Room != Net->GetRoom())
+			{
+				Others.Add(Row);
+			}
+		}
+	}
+	return Others;
+}
+
+void AEarthWalkHUD::SayRooms()
+{
+	const UEarthWalkNet* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UEarthWalkNet>() : nullptr;
+	if (bRoomsSaid || !Net || !Net->IsConnected() || Net->GetRoomRows().Num() == 0)
+	{
+		return;
+	}
+	bRoomsSaid = true;
+	TArray<FString> Lines;
+	for (const FEarthRoomRow& Row : OtherRooms())
+	{
+		Lines.Add(RoomLine(Row));
+	}
+	if (Lines.Num())
+	{
+		AddLine(FString::Printf(TEXT("Other rooms with people in them now: %s. Tab, then \"Change room...\", lists them to click."), *FString::Join(Lines, TEXT("; "))), NoticeColor);
+	}
+}
+
+void AEarthWalkHUD::ShowRooms()
+{
+	UEarthWalkNet* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UEarthWalkNet>() : nullptr;
+	TArray<FString> Lines;
+	for (const FEarthRoomRow& Row : OtherRooms())
+	{
+		Lines.Add(RoomLine(Row));
+	}
+	AddLine(Lines.Num() ? FString::Printf(TEXT("Rooms with people in them: %s. /room and a name goes into one, or Tab and \"Change room...\"."), *FString::Join(Lines, TEXT("; ")))
+		: FString::Printf(TEXT("Nobody is in any other room just now. You are in \"%s\"."), Net ? *Net->GetRoom() : TEXT("")), NoticeColor);
+	if (Net)
+	{
+		Net->RequestRooms(); // refresh for next time
+	}
+}
+
+void AEarthWalkHUD::RoomChoices(TArray<FString>& Labels, TArray<FString>& Answers) const
+{
+	UEarthWalkNet* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UEarthWalkNet>() : nullptr;
+	const TArray<FEarthRoomRow> Live = OtherRooms();
+	for (const FEarthRoomRow& Row : Live)
+	{
+		Labels.Add(RoomLine(Row));
+		Answers.Add(Row.Room);
+	}
+	FString Kept;
+	TArray<FString> Been;
+	if (FEarthWalkConfig::HasOverride(TEXT("Rooms"), Kept))
+	{
+		Kept.ParseIntoArray(Been, TEXT("|"));
+	}
+	for (const FString& Room : Been)
+	{
+		if ((!Net || Room != Net->GetRoom()) && !Live.ContainsByPredicate([&Room](const FEarthRoomRow& Row) { return Row.Room == Room; }))
+		{
+			Labels.Add(FString::Printf(TEXT("%s: nobody there now"), *Room));
+			Answers.Add(Room);
+		}
+	}
+	if (Net)
+	{
+		Net->RequestRooms(); // refresh for next time (it also comes by itself when somebody comes or goes)
+	}
 }
 
 void AEarthWalkHUD::ShowPeople()

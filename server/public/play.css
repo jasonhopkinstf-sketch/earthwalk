@@ -286,6 +286,11 @@ body.talking #ride, body.talking #speedo { display: none; }
 #join label, #join legend { display: block; margin: 12px 0 4px; font-size: 13px; font-weight: 600; padding: 0; }
 #join input[type=text], #join input:not([type]) { width: 100%; padding: 9px 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .08); color: #fff; font: inherit; }
 #join fieldset { border: 0; padding: 0; margin: 0; }
+/* The rooms with people in them, under the room's name: a click writes one in. */
+#rooms-now { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 13px; align-items: center; }
+#rooms-now span { opacity: .75; }
+#rooms-now button { font: inherit; color: inherit; padding: 4px 9px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .1); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rooms-now button:hover, #rooms-now button.on { background: rgba(255, 210, 60, .25); border-color: rgba(255, 210, 60, .8); }
 #animals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 #animals label { margin: 0; font-weight: 400; cursor: pointer; text-align: center; padding: 8px 4px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .2); }
 #animals input { position: absolute; opacity: 0; }

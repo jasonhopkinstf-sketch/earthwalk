@@ -60,6 +60,7 @@ public:
 		double Lat = 0.0, Lon = 0.0;
 		FString Name;
 		double Heading = 0.0; // degrees clockwise from north, for the player's own mark
+		bool bFavour = false; // a friend talked to who asked a favour
 	};
 	double GetZoom() const { return Zoom; }
 	FVector2D GetCentre() const { return FVector2D(CentreLat, CentreLon); }
@@ -67,6 +68,8 @@ public:
 	const FSlateBrush* PictureOf(int32 Z, int32 X, int32 Y);
 	bool Me(FMark& Out) const;
 	void Friends(TArray<FMark>& Out) const;
+	/** The things the player talked to, where they last talked to them: those that asked a favour last (drawn over the others). */
+	void Pals(TArray<FMark>& Out) const;
 	bool HasPick() const { return bPick; }
 	FVector2D GetPick() const { return FVector2D(PickLat, PickLon); }
 	/** The map was dragged by so many pixels, or the wheel was turned with the pointer so far from the middle of it. */
@@ -74,6 +77,8 @@ public:
 	void ZoomBy(double By, const FVector2D& About);
 	/** A place was clicked: so far from the middle of the map, in pixels. */
 	void Choose(const FVector2D& FromMiddle);
+	/** A friend's heart was clicked: the way there is offered, by its name. */
+	void ChooseFriend(const FMark& Friend);
 	void ClearPick();
 	/** Back to where the player is, close enough to see the streets. */
 	void Home();
@@ -81,7 +86,7 @@ public:
 	void SwitchLook();
 	/** What a button of the card does: 0 a taxi there, 1 a flight there, 2 there at once. */
 	void Go(int32 How);
-	/** For tests: works the mouse over the map ("wheel", "drag" or "click"), through the engine's own handling of it. */
+	/** For tests: works the mouse over the map ("wheel", "drag", "click", or "friend": a click on a friend's heart), through the engine's own handling of it. */
 	void TestMouse(const FString& What);
 
 private:
@@ -100,6 +105,8 @@ private:
 	FString PickName;   // empty until it has been looked up
 	bool bPickNamed = false;
 	FString PickAway;
+	bool bPickFriend = false; // the place picked is a friend talked to
+	bool bPickFavour = false; // who asked a favour
 	int32 PickSerial = 0;
 
 	/** The pictures held: the textures (kept alive here), their brushes, and when each was last looked at. */

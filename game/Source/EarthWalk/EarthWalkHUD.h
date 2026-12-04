@@ -55,6 +55,8 @@ private:
 	/** Asks the server where a place is; `Found` runs only on success, failures are reported in the log. */
 	void LookUpPlace(const FString& Query, TFunction<void(const FString& Name, double Lat, double Lon)> Found, bool bFromHere = false);
 	void ShowPeople();
+	/** /rooms: which rooms have people in them. */
+	void ShowRooms();
 	FString StatusText() const;
 	/** The header that names the place the player is in: asks the server when they have moved to another square about a kilometre across. */
 	void UpdateWhere();
@@ -240,6 +242,15 @@ private:
 	FDelegateHandle ChatHandle;
 	FDelegateHandle NoticeHandle;
 	FDelegateHandle WelcomeHandle;
+	FDelegateHandle RoomsHandle;
+	bool bRoomsSaid = false; // the other rooms with people in them are said once after arriving in a room
+	/** "garden: Pat, Sam and 2 more" */
+	static FString RoomLine(const struct FEarthRoomRow& Row);
+	/** The rooms with people in them, other than mine. */
+	TArray<struct FEarthRoomRow> OtherRooms() const;
+	void SayRooms();
+	/** The rooms to offer for "Change room...": those with people in them now, then the ones I have been in before. */
+	void RoomChoices(TArray<FString>& Labels, TArray<FString>& Answers) const;
 	FDelegateHandle JournalHandle;
 	FDelegateHandle StampHandle;
 	bool bCompanyBound = false;

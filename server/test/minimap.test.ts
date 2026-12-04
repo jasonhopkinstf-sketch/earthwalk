@@ -68,6 +68,7 @@ test("the map's marks are the Windows game's, in the same colours", { skip: !exi
     return m[1] === undefined ? "#f5c518" : `#${[m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
   };
   assert.equal(KINDS.friend.colour, colour("Friend"));
+  assert.equal(KINDS.pal.colour, colour("Pal"));
   assert.equal(KINDS.door.colour, colour("Door"));
   assert.equal(KINDS.station.colour, colour("Station"));
   for (const [kind, name] of [["shop", "Shop"], ["work", "Work"], ["worship", "Worship"], ["school", "School"], ["health", "Health"]] as const) assert.equal(KINDS[kind].colour, colour(name));

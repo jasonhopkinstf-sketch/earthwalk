@@ -71,7 +71,7 @@ namespace
 		{ TEXT("animal"), TEXT("Me"), TEXT("Change my animal..."), TEXT("Six to pick from by their pictures: fox, bear, rabbit, cat, owl or frog."), TEXT(""), TEXT("animal"), TEXT(""), TEXT(""), TEXT("My animal") },
 		{ TEXT("name"), TEXT("Me"), TEXT("Change my name..."), TEXT("What other people see over your head."), TEXT(""), TEXT("name"), TEXT("What should people call you?"), TEXT("your name"), TEXT("") },
 		{ TEXT("home"), TEXT("Me"), TEXT("Make this my home"), TEXT("You start here next time (when you are signed in)."), TEXT(""), TEXT("home"), TEXT(""), TEXT(""), TEXT("") },
-		{ TEXT("room"), TEXT("Me"), TEXT("Change room..."), TEXT("People in the same room see each other."), TEXT(""), TEXT("room"), TEXT("Which room?"), TEXT("family"), TEXT("") },
+		{ TEXT("room"), TEXT("Me"), TEXT("Change room..."), TEXT("People in the same room see each other. It lists the rooms with people in them: click one, or type a name."), TEXT(""), TEXT("room"), TEXT("Which room?"), TEXT("family"), TEXT("") },
 		{ TEXT("login"), TEXT("Me"), TEXT("Sign in with Google"), TEXT("Opens your browser. Keeps your passport, coins and home."), TEXT(""), TEXT("login"), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("myhouse"), TEXT("Me"), TEXT("My house"), TEXT("Inside a house nobody lives in, makes it yours. Inside your own, the furniture, paint and garden. Anywhere else, takes you home."), TEXT("H"), TEXT(""), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("lunch"), TEXT("Me"), TEXT("My lunch box"), TEXT("Your five hearts and the food you carry. Beside a real shop or café, what it sells."), TEXT("B"), TEXT(""), TEXT(""), TEXT(""), TEXT("") },
@@ -851,7 +851,7 @@ void SEarthMenu::ShowStrip(bool bShow)
 	Strip->SetVisibility(bShow ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed);
 }
 
-void SEarthMenu::ShowAsk(const FEarthAction* Action, const TArray<FString>& Choices)
+void SEarthMenu::ShowAsk(const FEarthAction* Action, const TArray<FString>& Choices, const TArray<FString>& Answers)
 {
 	AskPanel->SetVisibility(Action ? EVisibility::Visible : EVisibility::Collapsed);
 	if (Action)
@@ -859,23 +859,25 @@ void SEarthMenu::ShowAsk(const FEarthAction* Action, const TArray<FString>& Choi
 		AskTitle->SetText(FText::FromString(Action->Ask));
 		AskInput->SetText(FText::GetEmpty());
 		AskInput->SetHintText(FText::FromString(FString::Printf(TEXT("for example: %s"), Action->AskHint)));
-		// Answers ready to click, for a question that has some (the guide's): a click is the answer.
+		// Answers ready to click, for a question that has some (the guide's, and the rooms there are): a click is the answer.
 		AskChoices->ClearChildren();
 		AskChoices->SetVisibility(Choices.Num() > 0 ? EVisibility::Visible : EVisibility::Collapsed);
 		const TWeakObjectPtr<AEarthWalkHUD> Hud = Owner;
-		for (const FString& Choice : Choices)
+		for (int32 i = 0; i < Choices.Num(); ++i)
 		{
+			const FString& Choice = Choices[i];
+			const FString Answer = Answers.IsValidIndex(i) ? Answers[i] : Choice;
 			AskChoices->AddSlot()
 			[
 				SNew(SButton)
 				.IsFocusable(false) // the typing line keeps the keyboard
 				.ButtonStyle(&RowButton)
 				.ContentPadding(FMargin(12.f, 5.f))
-				.OnClicked_Lambda([Hud, Choice]()
+				.OnClicked_Lambda([Hud, Answer]()
 				{
 					if (AEarthWalkHUD* Screen = Hud.Get())
 					{
-						Screen->AskDone(Choice);
+						Screen->AskDone(Answer);
 					}
 					return FReply::Handled();
 				})

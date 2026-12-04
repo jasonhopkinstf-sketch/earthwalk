@@ -22,6 +22,8 @@ const MAX_NAME = 24;
 const MAX_ROOM = 32;
 const MAX_CHAT = 300;
 const MAX_ROOM_SIZE = 32;
+/** How many of a room's people are named in the list of rooms. */
+const ROOM_NAMES = 4;
 const HISTORY = 30;
 const TICK_MS = 100;
 /** What can be ridden. The clients decide where each of these is; the server only keeps track of who is on what. */
@@ -144,7 +146,9 @@ export interface JournalKeeper {
   left(key: string): void;
   moved(key: string, lat: number, lon: number): void;
   rode(key: string, sp: string | null, thing?: number): void;
-  talked(key: string, thing: number, sp: string, name: string, said: string, reply: string): void;
+  talked(key: string, thing: number, sp: string, name: string, said: string, reply: string, at?: { lat: number; lon: number } | null): void;
+  /** The friends to mark on a member's maps (journal.ts, `FriendMark`). */
+  friendsNear?(key: string): unknown[];
   view(key: string): unknown;
   /** Companions: choosing one of those won (false if it is not theirs), and the one chosen. */
   setPet?(key: string, sp: string | null): boolean;
@@ -258,6 +262,7 @@ export class Rooms {
   private readonly options: RoomsOptions;
   private listener: RoomsListener = {};
   private peopleTimer: NodeJS.Timeout | null = null;
+  private roomsTimer: NodeJS.Timeout | null = null;
   private readonly talker: NonNullable<RoomsOptions["talker"]>;
   private readonly journal: JournalKeeper | null;
   /** Everyone in every room, by member id: for news that is one player's alone. */
@@ -291,6 +296,7 @@ export class Rooms {
   close(): void {
     clearInterval(this.timer);
     if (this.peopleTimer) clearTimeout(this.peopleTimer);
+    if (this.roomsTimer) clearTimeout(this.roomsTimer);
     for (const c of this.wss.clients) c.terminate();
     this.wss.close();
   }
@@ -315,6 +321,25 @@ export class Rooms {
     const out: RoomMember[] = [];
     for (const [room, r] of this.rooms) for (const m of r.members.values()) out.push(this.publicMember(m, room));
     return out;
+  }
+
+  /** The rooms with somebody in them: how many, and a few of their names. The fullest first. */
+  roomList(): { room: string; n: number; names: string[] }[] {
+    return [...this.rooms]
+      .map(([room, r]) => ({ room, n: r.members.size, names: [...r.members.values()].slice(0, ROOM_NAMES).map((m) => m.name) }))
+      .filter((r) => r.n > 0)
+      .sort((a, b) => b.n - a.n || (a.room < b.room ? -1 : 1));
+  }
+
+  /** Tells every connection which rooms have people in them, at most a few times a second: somebody came or went. */
+  announceRooms(): void {
+    if (this.roomsTimer) return;
+    this.roomsTimer = setTimeout(() => {
+      this.roomsTimer = null;
+      const text = JSON.stringify({ t: "rooms", r: this.roomList() });
+      for (const r of this.rooms.values()) for (const m of r.members.values()) if (m.ws.readyState === m.ws.OPEN) m.ws.send(text);
+    }, 300);
+    this.roomsTimer.unref();
   }
 
   /** Sends the current people list to every connection, at most a few times a second. */
@@ -410,6 +435,7 @@ export class Rooms {
         }).catch(() => {});
         this.listener.joined?.(this.publicMember(me, roomName));
         if (this.options.peopleList) send({ t: "people", p: this.options.peopleList() });
+        this.announceRooms();
         return;
       }
 
@@ -515,13 +541,13 @@ export class Rooms {
         // Without an AI to put it in the thing's own words, the favour is asked, and thanked for, in plain ones.
         if (favours && !said.ai && !said.wish) said = { ...said, text: favourWords(said.text, favours, asked, aKind) };
         if (!room.members.has(me.id)) return; // left while it was thinking
-        this.journal?.talked(me.id, thing, sp, said.name, text, said.text);
+        // Where the thing is, by the word of the player talking to it; failing that, where they are themselves.
+        const here = finite(msg.lat) && finite(msg.lon) && Math.abs(msg.lat) <= 90 && Math.abs(msg.lon) <= 180 ? { lat: msg.lat, lon: msg.lon } : me.hasPos ? { lat: me.lat, lon: me.lon } : null;
+        this.journal?.talked(me.id, thing, sp, said.name, text, said.text, job ? null : here);
+        // They are a friend now, and go on the maps (and a favour asked or done changes who is to be gone back to).
+        if (this.journal?.friendsNear) send({ t: "friends", f: this.journal.friendsNear(me.id) });
         this.hear(room, me, { t: "say", thing, sp, name: said.name, text: said.text, by: me.id, ...(text ? { q: text } : {}), ...(me.hasPos ? { lat: +me.lat.toFixed(7), lon: +me.lon.toFixed(7) } : {}) });
-        if (said.wish) {
-          // Where the thing is, by the word of the player talking to it; failing that, where they are themselves.
-          const here = finite(msg.lat) && finite(msg.lon) && Math.abs(msg.lat) <= 90 && Math.abs(msg.lon) <= 180 ? { lat: msg.lat, lon: msg.lon } : me.hasPos ? { lat: me.lat, lon: me.lon } : null;
-          if (here) await this.obey(room, me, thing, sp, said, here);
-        }
+        if (said.wish && here) await this.obey(room, me, thing, sp, said, here);
       } else if (msg.t === "time") {
         // The shared clock: the client sends its own stamp and gets it back with our time, so it can allow for the delay.
         send({ t: "time", c: finite(msg.c) ? msg.c : 0, now: Date.now() });
@@ -904,12 +930,20 @@ export class Rooms {
         }
       } else if (msg.t === "favour") {
         // Give up a favour I was asked (`drop` is its id). My journal comes back without it.
-        if (this.journal?.dropFavour?.(me.id, clean(msg.drop, 40))) send({ t: "journal", journal: this.journal.view(me.id) });
+        if (this.journal?.dropFavour?.(me.id, clean(msg.drop, 40))) {
+          send({ t: "journal", journal: this.journal.view(me.id) });
+          if (this.journal.friendsNear) send({ t: "friends", f: this.journal.friendsNear(me.id) });
+        }
       } else if (msg.t === "journal") {
         // My own journal: nobody can ask for anyone else's.
         send({ t: "journal", journal: this.journal?.view(me.id) ?? null });
       } else if (msg.t === "people") {
         if (this.options.peopleList) send({ t: "people", p: this.options.peopleList() });
+      } else if (msg.t === "friends") {
+        // My friends, for my maps: asked for on arriving and again after going some way (the nearest are sent).
+        send({ t: "friends", f: this.journal?.friendsNear?.(me.id) ?? [] });
+      } else if (msg.t === "rooms") {
+        send({ t: "rooms", r: this.roomList() });
       } else if (msg.t === "home") {
         // Set my home: to the given place, or to where I am standing.
         if (me.personId === null || !this.people.setHome) { send({ t: "error", code: "guest", text: "Sign in to set a home" }); return; }
@@ -949,6 +983,7 @@ export class Rooms {
       if (room.members.size === 0) this.rooms.delete(roomName);
       else this.broadcast(room, { t: "leave", id: me.id });
       this.listener.left?.(this.publicMember(me, roomName));
+      this.announceRooms();
     });
     ws.on("error", () => ws.terminate());
   }

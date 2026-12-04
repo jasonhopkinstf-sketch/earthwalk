@@ -27,7 +27,17 @@ import { type Expedition, expeditionById, EXPEDITIONS, EXPEDITIONS_OPEN, itemsOf
 import { countsOf, hintOf, levelPrizes, type LevelView, pointsFrom, type ProgressNews, whyOf } from "./progress.ts";
 
 interface PlaceSeen { name: string; country: string | null; lat: number; lon: number; first: number; last: number; times: number }
-interface Friend { name: string; sp: string; first: number; last: number; times: number }
+/** (`lat`, `lon`: where they were last talked to, for the maps. Friends made before 0.2.58 have none until talked to again.) */
+interface Friend { name: string; sp: string; first: number; last: number; times: number; lat?: number; lon?: number }
+/**
+ * A friend to show on the maps, where they were last talked to. `favour`: they have asked a favour that is not
+ * yet done, so they are somebody to go back to.
+ */
+export interface FriendMark { thing: number; sp: string; name: string; lat: number; lon: number; favour?: true }
+/** The most friends sent for the maps at a time: the nearest. (Those with a favour out are sent as well, however far.) */
+export const FRIENDS_SHOWN = 60;
+/** Kinds that drive off: where one was talked to says nothing about where it is now, so it is not marked. */
+const ROVERS = new Set(["car", "taxi", "train"]);
 
 export interface JournalDoc {
   version: 1;
@@ -1193,10 +1203,12 @@ export class Journals {
   }
 
   /** Talked to something. `said` is what the player typed (nothing for a hello) and `reply` what it answered. */
-  talked(key: string, thing: number, sp: string, name: string, said: string, reply: string): void {
+  talked(key: string, thing: number, sp: string, name: string, said: string, reply: string, at: { lat: number; lon: number } | null = null): void {
     const w = this.walkers.get(key);
     if (!w) return;
     const now = this.now();
+    // Where the thing is, by the word of the game of whoever talked to it; failing that, where they stand themselves.
+    const spot = at ?? w.at;
     this.note(w.open, "talk", { sp, thing, name, ...(said ? { said } : {}), reply });
     this.change(key, w, (d) => {
       d.talked[sp] = (d.talked[sp] ?? 0) + 1;
@@ -1212,6 +1224,7 @@ export class Journals {
         const keys = Object.keys(d.friends);
         if (keys.length > FRIEND_CAP) delete d.friends[keys.reduce((a, b) => (d.friends[a].last <= d.friends[b].last ? a : b))];
       }
+      if (spot && d.friends[id]) { d.friends[id].lat = +spot.lat.toFixed(5); d.friends[id].lon = +spot.lon.toFixed(5); }
       // A hungry animal (public/js/care.js) is fed from the lunch box if what it would like is there; if not, it says
       // what that is, once. Feeding it is paid for, and every so many animals fed wins a new companion.
       const want = foodById(hungerOf(sp, thing, t.day) ?? "");
@@ -1471,6 +1484,34 @@ export class Journals {
         }
       } else if (e?.sort === "home" && e.home(lat, lon)) this.tick(key, w, e, e.where, `The ${e.passenger} is home, in ${e.where}`);
     }
+  }
+
+  /**
+   * The friends of a member to mark on their maps: everybody with a favour out to them, and the nearest of the
+   * rest to where they stand (the latest talked to, when that is not known).
+   */
+  friendsNear(key: string, most = FRIENDS_SHOWN): FriendMark[] {
+    const w = this.walkers.get(key);
+    if (!w) return [];
+    const d = w.open.doc, here = w.at;
+    const out: FriendMark[] = [];
+    const asking = new Set<string>();
+    for (const f of d.favours) {
+      asking.add(f.id);
+      const lat = d.friends[f.id]?.lat ?? f.lat, lon = d.friends[f.id]?.lon ?? f.lon;
+      if (typeof lat === "number" && typeof lon === "number") out.push({ thing: f.thing, sp: f.sp, name: f.name, lat, lon, favour: true });
+    }
+    const rest: { mark: FriendMark; far: number }[] = [];
+    for (const [id, f] of Object.entries(d.friends)) {
+      if (asking.has(id) || ROVERS.has(f.sp) || f.lat === undefined || f.lon === undefined) continue;
+      const thing = Number(id.slice(id.indexOf(":") + 1));
+      if (!Number.isSafeInteger(thing)) continue;
+      const far = here ? Math.hypot((f.lat - here.lat) * 111_320, (f.lon - here.lon) * 111_320 * Math.cos((here.lat * Math.PI) / 180)) : -f.last;
+      rest.push({ mark: { thing, sp: f.sp, name: f.name, lat: f.lat, lon: f.lon }, far });
+    }
+    rest.sort((a, b) => a.far - b.far);
+    for (const r of rest.slice(0, Math.max(0, most))) out.push(r.mark);
+    return out;
   }
 
   /** The journal of a member who is in the world now. */

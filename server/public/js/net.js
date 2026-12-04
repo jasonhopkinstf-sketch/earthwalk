@@ -5,6 +5,8 @@ export class Meetup extends EventTarget {
     super();
     this.peers = new Map(); // id -> { name, avatar, lat, lon, alt, yaw, hasPosition }
     this.people = []; // everyone with an account: { id, name, avatar, online, room, place, lat, lon, lastSeen, home }
+    this.friends = []; // things I have talked to, where I last did: { thing, sp, name, lat, lon, favour? }
+    this.roomList = []; // rooms with people in them: { room, n, names }
     this.joined = false;
     this.me = null;
     this.wanted = false;
@@ -234,6 +236,16 @@ export class Meetup extends EventTarget {
     this.send({ t: "people" });
   }
 
+  /** Asks for the things I have talked to that are nearest where I am now; they come as a "friends" event. */
+  requestFriends() {
+    this.send({ t: "friends" });
+  }
+
+  /** Asks which rooms have people in them; they come as a "rooms" event (and by themselves when somebody comes or goes). */
+  requestRooms() {
+    this.send({ t: "rooms" });
+  }
+
   /** Exact name first, then anyone whose name starts with what was typed. */
   findPeer(name) {
     const wanted = name.toLowerCase();
@@ -410,6 +422,14 @@ export class Meetup extends EventTarget {
       case "people":
         this.people = Array.isArray(msg.p) ? msg.p : [];
         this.emit("people", this.people);
+        break;
+      case "friends":
+        this.friends = Array.isArray(msg.f) ? msg.f.filter((f) => Number.isFinite(f?.lat) && Number.isFinite(f?.lon)) : [];
+        this.emit("friends", this.friends);
+        break;
+      case "rooms":
+        this.roomList = Array.isArray(msg.r) ? msg.r.filter((r) => typeof r?.room === "string") : [];
+        this.emit("rooms", this.roomList);
         break;
       case "home":
         if (this.me) this.me.home = { lat: msg.lat, lon: msg.lon, name: msg.name };

@@ -69,7 +69,8 @@ public:
 
 	void ShowMenu(bool bShow);
 	/** Puts the question of an action up (null takes it away). */
-	void ShowAsk(const FEarthAction* Action, const TArray<FString>& Choices = TArray<FString>());
+	/** Choices are answers ready to click; where what a click answers is not what its button says, Answers has it (one for each choice). */
+	void ShowAsk(const FEarthAction* Action, const TArray<FString>& Choices = TArray<FString>(), const TArray<FString>& Answers = TArray<FString>());
 	void ShowStrip(bool bShow);
 	/** The seeker at hide and seek sees nothing while the others hide: the screen is covered, with these words on it. Nothing takes it away. */
 	void ShowBlind(const FString& Text);

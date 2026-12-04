@@ -23,6 +23,7 @@ struct FEarthMapMark
 		Taxi,    // the taxi the player called
 		Goal,    // where the player is being taken
 		Gate,    // a gate of the race still to pass
+		Pal,     // something the player talked to, where they last talked to it (a heart)
 		// A door of somewhere that is not a house, by what the building is (doorKind in mapmarks.js).
 		Shop,    // a shop, a café, a mall, a petrol station
 		Work,    // an office, a factory, a warehouse

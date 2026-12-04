@@ -699,6 +699,12 @@ export function createApp(options: AppOptions = {}): App {
         if (!allowed(req, url)) return json(res, 401, { error: "access code required" });
         return json(res, 200, { shows: SHOWS });
       }
+      if (p === "/v1/rooms") {
+        // The rooms with somebody in them, for the start page: which there are to go into.
+        if (!allowed(req, url)) return json(res, 401, { error: "access code required" });
+        res.setHeader("Cache-Control", "no-store");
+        return json(res, 200, { rooms: rooms.roomList() });
+      }
       if (p === "/v1/news") {
         // What is new since the version a player last saw (news.ts); with no `since`, the newest few.
         if (!allowed(req, url)) return json(res, 401, { error: "access code required" });

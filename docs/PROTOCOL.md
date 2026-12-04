@@ -788,6 +788,7 @@ docs/HOSTING.md); otherwise these routes answer `404` and `/health` says `"googl
 | `POST /auth/logout` | Revokes the token in the cookie or Bearer header and clears the cookie. |
 | `GET /v1/me` | Token required. `{"id","name","avatar","email","home":{"lat","lon","name"}|null,"created"}`. |
 | `GET /v1/people` | Token required. `{"people":[...]}`, the same entries as the `people` message below. |
+| `GET /v1/rooms` | Access code or token, as for the map. `{"rooms":[{"room","n","names"}]}`: the rooms with people in them now, the fullest first, as in the `rooms` message below. For a start page, before there is a connection. Never cached. |
 
 ### The join page
 
@@ -831,6 +832,8 @@ Client to server:
 | `{"t":"chat","text":"hello"}` | Say something to the room. |
 | `{"t":"home"}` / `{"t":"home","lat":..,"lon":..,"name":"Eiffel Tower"}` | Signed-in only. Make where I stand my home (the server names the place), or the given place. Answered with a `home` message, or `error` `guest` / `nowhere`. |
 | `{"t":"people"}` | Ask for the people list again (it is also pushed whenever it changes). |
+| `{"t":"friends"}` | Ask for my friends for the maps again: a client asks when it has moved a few hundred metres, since the list is of the near ones. Answered with a `friends` message. |
+| `{"t":"rooms"}` | Ask which rooms have people in them. Answered with a `rooms` message (which also comes by itself). |
 | `{"t":"ride","thing":918398760,"sp":"horse"}` / `{"t":"ride"}` | Hop on something, or (with no `thing`) hop off. See "Riding". |
 | `{"t":"talk","thing":918398760,"sp":"cow"}` / `{"t":"talk","thing":..,"sp":"cow","text":"what do you eat?"}` | Say hello to a thing, or say something to it. See "Talking". |
 | `{"t":"taxi","place":"the beach"}` | Call a taxi to take me somewhere. See "Taxis". |
@@ -870,6 +873,8 @@ Server to client:
 | `{"t":"peers","p":[[id,lat,lon,alt,yaw],...]}` | People who moved since the last update (10 per second). |
 | `{"t":"chat","id":"..","name":"..","text":"..","ts":1700000000000}` | A chat line (also echoed to the sender). |
 | `{"t":"people","p":[{"id","name","avatar","online","room","place","lat","lon","lastSeen","home"}]}` | Everyone with an account (guests are not listed), online first. Sent right after `welcome`, whenever someone with an account arrives or leaves or their place name changes, and on request. `room` and `place` are where they are, or were last; `lat`/`lon` (about 10 m precision) only while online; `lastSeen` is milliseconds since the epoch; `home` is the name of their home or `null`. Place names come from a reverse lookup of the position, rounded to about a kilometre and at most once every 30 s per person. |
+| `{"t":"friends","f":[{"thing","sp","name","lat","lon","favour"}]}` | To me alone: the things I have talked to, each where I last talked to it (the place the `talk` gave for the thing, else where I stood; about a metre's precision), for a heart on the maps. First everything with a favour of mine still open (`"favour":true`, however far away: somebody to go back to), then the nearest 60 of the rest, nearest first. Sent after every `talk` of mine outdoors, when a favour is given up, and on request. Not marked: a car, a taxi or a train (it drives off), somebody at work inside a building, and a friend made before the server kept places (until it is talked to again). |
+| `{"t":"rooms","r":[{"room","n","names"}]}` | To every connection, whatever room it is in: the rooms with people in them now, the fullest first. `n` is how many are in it and `names` the first four of them. Sent a moment after anybody comes or goes, and on request. A room nobody is in is not listed. |
 | `{"t":"home","lat":..,"lon":..,"name":".."}` | Your home was saved. |
 | `{"t":"error","code":"denied" \| "full" \| "slow" \| "guest" \| "nowhere" \| "home" \| "taken","text":".."}` | Something was refused. |
 
@@ -1374,7 +1379,7 @@ The journal object:
 | `countries` | `[{ name, first }]` in the order first visited |
 | `continents` | names |
 | `places` | the twelve most recent, `[{ name, country, last, times }]`; a place is about a kilometre across |
-| `friends` | the twelve most recent things talked to, `[{ name, sp, times, last }]` |
+| `friends` | the twelve most recent things talked to, `[{ name, sp, times, last }]` (the server also keeps where each was last talked to, for the `friends` message of the room: it is not in the passport) |
 | `talkedKinds`, `riddenKinds` | the kinds (`sp`) of thing talked to and ridden |
 | `stamps` | `[{ id, title, have, steps, done, next, unit }]`: something counted (`have`), the numbers at which it is stamped (`steps`), how many of those are reached (`done`) and the next one (`next`, or `null`) |
 

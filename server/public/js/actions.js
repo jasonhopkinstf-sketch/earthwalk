@@ -58,7 +58,7 @@ export const ACTIONS = [
   row("animal", "Me", "Change my animal...", "Six to pick from by their pictures: fox, bear, rabbit, cat, owl or frog.", "", "animal", "", "", "My animal"),
   row("name", "Me", "Change my name...", "What other people see over your head.", "", "name", "What should people call you?", "your name"),
   row("home", "Me", "Make this my home", "You start here next time (when you are signed in).", "", "home"),
-  row("room", "Me", "Change room...", "People in the same room see each other.", "", "room", "Which room?", "family"),
+  row("room", "Me", "Change room...", "People in the same room see each other. It lists the rooms with people in them: click one, or type a name.", "", "room", "Which room?", "family"),
   row("login", "Me", "Sign in with Google", "Keeps your passport, coins and home.", "", "login"),
   row("myhouse", "Me", "My house", "Inside a house nobody lives in, makes it yours. Inside your own, the furniture, paint and garden. Anywhere else, takes you home.", "H"),
   row("lunch", "Me", "My lunch box", "Your five hearts and the food you carry. Beside a real shop or café, what it sells.", "B"),

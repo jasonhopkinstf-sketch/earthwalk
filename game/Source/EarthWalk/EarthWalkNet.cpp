@@ -233,6 +233,17 @@ void UEarthWalkNet::SendPosition(double Lat, double Lon, double Alt, double Yaw,
 		Message->SetBoolField(TEXT("flown"), true); // being flown somewhere: not a walk, and no map is wanted ahead of it
 	}
 	SendJson(Message);
+	// The friends for the maps are the near ones: asked for with the first position (the server needs it to know which
+	// are near), and again every 300 metres.
+	const double North = (Lat - FriendsLat) * 111320.0;
+	const double East = (Lon - FriendsLon) * 111320.0 * FMath::Cos(FMath::DegreesToRadians(Lat));
+	if (!bFriendsAsked || North * North + East * East > 300.0 * 300.0)
+	{
+		bFriendsAsked = true;
+		FriendsLat = Lat;
+		FriendsLon = Lon;
+		RequestFriends();
+	}
 }
 
 void UEarthWalkNet::SendRide(uint32 Thing, const FString& Sp)
@@ -685,6 +696,26 @@ void UEarthWalkNet::RequestPeople()
 	}
 }
 
+void UEarthWalkNet::RequestFriends()
+{
+	if (bJoined)
+	{
+		const TSharedRef<FJsonObject> Message = MakeShared<FJsonObject>();
+		Message->SetStringField(TEXT("t"), TEXT("friends"));
+		SendJson(Message);
+	}
+}
+
+void UEarthWalkNet::RequestRooms()
+{
+	if (bJoined)
+	{
+		const TSharedRef<FJsonObject> Message = MakeShared<FJsonObject>();
+		Message->SetStringField(TEXT("t"), TEXT("rooms"));
+		SendJson(Message);
+	}
+}
+
 // ---------------------------------------------------------------- sign-in link
 
 void UEarthWalkNet::BeginLogin()
@@ -809,6 +840,7 @@ void UEarthWalkNet::Logout()
 	bHomePending = false;
 	Home = FEarthHome();
 	People.Reset();
+	Friends.Reset();
 	OnNotice.Broadcast(TEXT("Signed out. You are a guest again; /login signs you back in."));
 	Connect();
 }
@@ -1508,6 +1540,50 @@ void UEarthWalkNet::HandleMessage(const FString& Message)
 			}
 		}
 	}
+	else if (Type == TEXT("friends"))
+	{
+		// Whatever I have talked to, where I last talked to it: after every talk, and when asked for.
+		Friends.Reset();
+		const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
+		if (Json->TryGetArrayField(TEXT("f"), Rows))
+		{
+			for (const TSharedPtr<FJsonValue>& Row : *Rows)
+			{
+				const TSharedPtr<FJsonObject>* Object = nullptr;
+				FEarthFriend Friend;
+				double Thing = 0.0;
+				if (Row.IsValid() && Row->TryGetObject(Object) && (*Object)->TryGetNumberField(TEXT("thing"), Thing) && (*Object)->TryGetStringField(TEXT("sp"), Friend.Sp)
+					&& (*Object)->TryGetNumberField(TEXT("lat"), Friend.Lat) && (*Object)->TryGetNumberField(TEXT("lon"), Friend.Lon))
+				{
+					Friend.Thing = static_cast<uint32>(Thing);
+					(*Object)->TryGetStringField(TEXT("name"), Friend.Name);
+					(*Object)->TryGetBoolField(TEXT("favour"), Friend.bFavour);
+					Friends.Add(MoveTemp(Friend));
+				}
+			}
+		}
+	}
+	else if (Type == TEXT("rooms"))
+	{
+		// The rooms with people in them: told to everybody when somebody comes or goes, and when asked for.
+		RoomRows.Reset();
+		const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
+		if (Json->TryGetArrayField(TEXT("r"), Rows))
+		{
+			for (const TSharedPtr<FJsonValue>& Row : *Rows)
+			{
+				const TSharedPtr<FJsonObject>* Object = nullptr;
+				FEarthRoomRow Found;
+				if (Row.IsValid() && Row->TryGetObject(Object) && (*Object)->TryGetStringField(TEXT("room"), Found.Room) && !Found.Room.IsEmpty())
+				{
+					(*Object)->TryGetNumberField(TEXT("n"), Found.N);
+					(*Object)->TryGetStringArrayField(TEXT("names"), Found.Names);
+					RoomRows.Add(MoveTemp(Found));
+				}
+			}
+		}
+		OnRooms.Broadcast();
+	}
 	else if (Type == TEXT("home"))
 	{
 		Home = ReadHome(Json);
@@ -1539,6 +1615,8 @@ void UEarthWalkNet::HandleMessage(const FString& Message)
 			SyncClock();
 		}
 		Peers.Reset();
+		Friends.Reset(); // another room, or another me: asked for again with my next position
+		bFriendsAsked = false;
 
 		// Houses are in the world, not in a room: everybody is told of every one that is lived in, and of their own.
 		Homes.Reset();

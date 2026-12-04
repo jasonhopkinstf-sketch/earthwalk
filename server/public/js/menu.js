@@ -274,10 +274,11 @@ export class Menu {
     this.askInput.value = "";
     this.askInput.placeholder = `for example: ${action.askHint}`;
     this.askChoices.hidden = !choices.length;
+    // (A choice is its own answer, or { label, answer }: a room is shown with who is in it, and answered by its name.)
     this.askChoices.replaceChildren(...choices.map((choice) => {
-      const button = el("button", "", choice);
+      const button = el("button", "", typeof choice === "string" ? choice : choice.label);
       button.type = "button";
-      button.dataset.answer = choice;
+      button.dataset.answer = typeof choice === "string" ? choice : choice.answer;
       return button;
     }));
     this.askBox.hidden = false;

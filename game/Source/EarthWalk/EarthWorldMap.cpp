@@ -2,6 +2,7 @@
 
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Dom/JsonObject.h"
+#include "EarthHeart.h"
 #include "EarthFlight.h"
 #include "EarthWalkCharacter.h"
 #include "EarthWalkHUD.h"
@@ -186,6 +187,28 @@ public:
 			FSlateDrawElement::MakeText(Out, At + 1, Geo.ToPaintGeometry(Took, FSlateLayoutTransform(Corner)), Text, Font, ESlateDrawEffect::None, MapInk);
 		};
 
+		// Things talked to: a heart each, named when it has asked a favour, or when there are few to name.
+		{
+			TArray<UEarthWorldMap::FMark> Pals;
+			Map->Pals(Pals);
+			TArray<TPair<FVector2D, const UEarthWorldMap::FMark*>> Seen;
+			for (const UEarthWorldMap::FMark& Pal : Pals)
+			{
+				const FVector2D At = ScreenOf(Pal.Lat, Pal.Lon);
+				if (At.X > -20.0 && At.Y > -20.0 && At.X < Size.X + 20.0 && At.Y < Size.Y + 20.0)
+				{
+					Seen.Emplace(At, &Pal);
+				}
+			}
+			for (const TPair<FVector2D, const UEarthWorldMap::FMark*>& Pair : Seen)
+			{
+				EarthHeart::Draw(Out, Layer + 2, Geo, FVector2f(Pair.Key), Pair.Value->bFavour ? 9.f : 7.f, FLinearColor(FColor(95, 208, 255)), MapInk);
+				if (Pair.Value->bFavour || Seen.Num() <= 12)
+				{
+					Label(Layer + 4, Pair.Value->Name, Pair.Key - FVector2D(0.0, 18.0));
+				}
+			}
+		}
 		// Friends, then me, then the place chosen.
 		TArray<UEarthWorldMap::FMark> Friends;
 		Map->Friends(Friends);
@@ -569,6 +592,32 @@ bool UEarthWorldMap::Me(FMark& Out) const
 	return true;
 }
 
+void UEarthWorldMap::Pals(TArray<FMark>& Out) const
+{
+	Out.Reset();
+	const AEarthWalkHUD* Screen = Hud.Get();
+	const UGameInstance* Instance = Screen ? Screen->GetGameInstance() : nullptr;
+	const UEarthWalkNet* Net = Instance ? Instance->GetSubsystem<UEarthWalkNet>() : nullptr;
+	if (!Net)
+	{
+		return;
+	}
+	for (int32 Pass = 0; Pass < 2; ++Pass)
+	{
+		for (const FEarthFriend& Friend : Net->GetFriends())
+		{
+			if (Friend.bFavour == (Pass == 1))
+			{
+				FMark& Mark = Out.AddDefaulted_GetRef();
+				Mark.Lat = Friend.Lat;
+				Mark.Lon = Friend.Lon;
+				Mark.Name = Friend.Name;
+				Mark.bFavour = Friend.bFavour;
+			}
+		}
+	}
+}
+
 void UEarthWorldMap::Friends(TArray<FMark>& Out) const
 {
 	Out.Reset();
@@ -671,6 +720,19 @@ void UEarthWorldMap::TestMouse(const FString& What)
 		const FVector2D At(160.0, -108.0);
 		Slate.ProcessMouseButtonDownEvent(nullptr, Pointer(At, At, true, EKeys::LeftMouseButton, 0.f));
 		Slate.ProcessMouseButtonUpEvent(Pointer(At, At, false, EKeys::LeftMouseButton, 0.f));
+	}
+	else if (What == TEXT("friend"))
+	{
+		// A click on a friend's heart: one that asked a favour if there is one.
+		TArray<FMark> Near;
+		Pals(Near);
+		if (Near.Num())
+		{
+			const FVector2D At = EarthMapSums::PointOf(Near.Last().Lat, Near.Last().Lon, Zoom) - EarthMapSums::PointOf(CentreLat, CentreLon, Zoom);
+			Slate.ProcessMouseButtonDownEvent(nullptr, Pointer(At, At, true, EKeys::LeftMouseButton, 0.f));
+			Slate.ProcessMouseButtonUpEvent(Pointer(At, At, false, EKeys::LeftMouseButton, 0.f));
+		}
+		UE_LOG(LogTemp, Display, TEXT("EarthWalk: world map: %d friends for the map"), Near.Num());
 	}
 	UE_LOG(LogTemp, Display, TEXT("EarthWalk: world map: after the mouse's %s: zoom %.2f, middle %.5f, %.5f"), *What, Zoom, CentreLat, CentreLon);
 }
@@ -817,6 +879,27 @@ void UEarthWorldMap::Choose(const FVector2D& FromMiddle)
 {
 	const FVector2D Mid = EarthMapSums::PointOf(CentreLat, CentreLon, Zoom);
 	const FVector2D Geo = EarthMapSums::GeoOf(Mid.X + FromMiddle.X, Mid.Y + FromMiddle.Y, Zoom);
+	// A friend's heart under the click (the nearest within a finger's width): the way there is offered by its name.
+	TArray<FMark> Near;
+	Pals(Near);
+	const FMark* Best = nullptr;
+	double BestOff = 16.0;
+	for (const FMark& Pal : Near)
+	{
+		const double Off = FVector2D::Distance(EarthMapSums::PointOf(Pal.Lat, Pal.Lon, Zoom) - Mid, FromMiddle);
+		if (Off <= BestOff)
+		{
+			BestOff = Off;
+			Best = &Pal;
+		}
+	}
+	if (Best)
+	{
+		ChooseFriend(*Best);
+		return;
+	}
+	bPickFriend = false;
+	bPickFavour = false;
 	bPick = true;
 	PickLat = Geo.X;
 	PickLon = Geo.Y;
@@ -857,6 +940,22 @@ void UEarthWorldMap::Choose(const FVector2D& FromMiddle)
 	Request->ProcessRequest();
 }
 
+void UEarthWorldMap::ChooseFriend(const FMark& Friend)
+{
+	bPick = true;
+	bPickFriend = true;
+	bPickFavour = Friend.bFavour;
+	PickLat = Friend.Lat;
+	PickLon = Friend.Lon;
+	PickName = Friend.Name;
+	bPickNamed = true;
+	++PickSerial; // a place being looked up is not waited for any more
+	FMark Here;
+	PickAway = Me(Here) ? EarthMapSums::AwayWords(Here.Lat, Here.Lon, PickLat, PickLon) : FString();
+	ShowCard();
+	UE_LOG(LogTemp, Display, TEXT("EarthWalk: world map: chose the friend %s at %.5f, %.5f (%s)%s"), *PickName, PickLat, PickLon, *PickAway, bPickFavour ? TEXT(", who asked a favour") : TEXT(""));
+}
+
 void UEarthWorldMap::ClearPick()
 {
 	bPick = false;
@@ -868,8 +967,9 @@ void UEarthWorldMap::ShowCard()
 {
 	if (View.IsValid())
 	{
+		const FString Who = !bPickFriend ? FString() : bPickFavour ? FString(TEXT("They asked you a favour. ")) : FString(TEXT("A friend you talked to. "));
 		View->SetCard(bPick, !bPickNamed ? FString(TEXT("Looking that up...")) : PickName.IsEmpty() ? FString(TEXT("The place you picked")) : PickName,
-			PickAway.IsEmpty() ? FString(TEXT("How would you like to get there?")) : PickAway + TEXT(". How would you like to get there?"));
+			Who + (PickAway.IsEmpty() ? FString(TEXT("How would you like to get there?")) : PickAway + TEXT(". How would you like to get there?")));
 	}
 }
 
@@ -879,7 +979,7 @@ void UEarthWorldMap::Go(int32 How)
 	{
 		return;
 	}
-	const FString Name = PickName.IsEmpty() ? FString(TEXT("the place you picked")) : TEXT("a spot in ") + PickName;
+	const FString Name = bPickFriend ? PickName : PickName.IsEmpty() ? FString(TEXT("the place you picked")) : TEXT("a spot in ") + PickName;
 	const double Lat = PickLat, Lon = PickLon;
 	UE_LOG(LogTemp, Display, TEXT("EarthWalk: world map: %s to %s"), How == 0 ? TEXT("a taxi") : How == 1 ? TEXT("a flight") : TEXT("at once"), *Name);
 	Close();

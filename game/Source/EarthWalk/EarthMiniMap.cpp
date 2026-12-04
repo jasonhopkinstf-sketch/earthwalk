@@ -1,6 +1,7 @@
 #include "EarthMiniMap.h"
 
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "EarthHeart.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "EarthCompany.h"
 #include "EarthFlight.h"
@@ -62,6 +63,7 @@ namespace
 		case FEarthMapMark::EKind::MyCar: return FLinearColor(FColor(255, 140, 30));
 		case FEarthMapMark::EKind::Taxi: return Gold;
 		case FEarthMapMark::EKind::Goal: return FLinearColor(FColor(232, 52, 60));
+		case FEarthMapMark::EKind::Pal: return FLinearColor(FColor(95, 208, 255));
 		case FEarthMapMark::EKind::Shop: return FLinearColor(FColor(255, 111, 174));
 		case FEarthMapMark::EKind::Work: return FLinearColor(FColor(185, 120, 63));
 		case FEarthMapMark::EKind::Worship: return FLinearColor(FColor(31, 181, 168));
@@ -146,6 +148,12 @@ public:
 		const auto Symbol = [&](int32 L, FEarthMapMark::EKind Kind, FVector2f At)
 		{
 			const FLinearColor Colour = ColourOf(Kind);
+			if (Kind == FEarthMapMark::EKind::Pal)
+			{
+				// Something talked to: a heart.
+				EarthHeart::Draw(Out, L, Geo, At, 6.5f, Colour, Ink);
+				return;
+			}
 			// Doors and parked cars are many, and small; the rest are few, and stand out.
 			// (A house's door is the smallest; the door of a shop, an office, a church, a school or a hospital a little bigger; a station the biggest of all.)
 			const float Wide = Kind == FEarthMapMark::EKind::Parked ? 7.f : Kind == FEarthMapMark::EKind::Door ? 6.f : FEarthMapMark::IsDoor(Kind) ? 9.f : Kind == FEarthMapMark::EKind::Goal ? 17.f
@@ -208,9 +216,9 @@ public:
 			const float Most = FMath::Max(FMath::Abs(Away.X), FMath::Abs(Away.Y));
 			if (Most <= Reach - 6.f)
 			{
-				const int32 L = Layer + (PointsFromEdge(Mark.Kind) ? 8 : Mark.Kind == FEarthMapMark::EKind::Station ? 6 : 4);
+				const int32 L = Layer + (PointsFromEdge(Mark.Kind) ? 8 : Mark.Kind == FEarthMapMark::EKind::Station || Mark.Kind == FEarthMapMark::EKind::Pal ? 6 : 4);
 				Symbol(L, Mark.Kind, Middle + Away);
-				if (!Mark.Label.IsEmpty() && (V.Size == 2 || Mark.Kind == FEarthMapMark::EKind::Friend || Mark.Kind == FEarthMapMark::EKind::Station))
+				if (!Mark.Label.IsEmpty() && (V.Size == 2 || Mark.Kind == FEarthMapMark::EKind::Friend || Mark.Kind == FEarthMapMark::EKind::Station || Mark.bPoint))
 				{
 					Text(L + 2, Middle + Away + FVector2f(10.f, -7.f), Mark.Label.Left(18), Small, FLinearColor::White, -1);
 				}
@@ -233,7 +241,7 @@ public:
 			const TArray<FVector2f> Arrow = { At - Along * 5.f + Across * 6.f, At + Along * 5.f, At - Along * 5.f - Across * 6.f };
 			Line(Layer + 8, Arrow, Ink, 7.f);
 			Line(Layer + 9, Arrow, ColourOf(Mark.Kind), 4.f);
-			if (Mark.Kind == FEarthMapMark::EKind::Friend && !Mark.Label.IsEmpty())
+			if ((Mark.Kind == FEarthMapMark::EKind::Friend || Mark.Kind == FEarthMapMark::EKind::Pal) && !Mark.Label.IsEmpty())
 			{
 				// The name, inside the arrow: read away from whichever side of the map the arrow is on.
 				const int32 Align = Along.X < -0.4f ? -1 : Along.X > 0.4f ? 1 : 0;
@@ -290,7 +298,8 @@ public:
 			const float Top = Whole + 6.f;
 			Box(Layer, FVector2f(0.f, Top), FVector2f(Whole, LegendHeight), &Panel, PanelColor);
 			static const TPair<FEarthMapMark::EKind, const TCHAR*> Rows[] = {
-				{ FEarthMapMark::EKind::Friend, TEXT("A friend") },
+				{ FEarthMapMark::EKind::Friend, TEXT("Another player") },
+				{ FEarthMapMark::EKind::Pal, TEXT("A friend you talked to") },
 				{ FEarthMapMark::EKind::Door, TEXT("A house you can go in") },
 				{ FEarthMapMark::EKind::Shop, TEXT("A shop, café or petrol station") },
 				{ FEarthMapMark::EKind::Work, TEXT("An office, factory or warehouse") },
@@ -611,6 +620,23 @@ void UEarthMiniMap::Frame(float DeltaSeconds)
 			Mark.X = At.Y / 100.0;
 			Mark.Z = -At.X / 100.0;
 			Mark.Label = Pair.Value.Name;
+		}
+		// Whatever the player has talked to, where they last talked to it: somebody to go back to. One that asked a
+		// favour is pointed to from the edge when it is off the map. (Not what is being ridden: it is under the player.)
+		const UEarthCompany* Riding = Earth->GetCompany();
+		for (const FEarthFriend& Friend : Net->GetFriends())
+		{
+			if (Riding && Riding->IsRidingThing(Friend.Thing, Friend.Sp))
+			{
+				continue;
+			}
+			const FVector At = Earth->GeoToWorld(Friend.Lat, Friend.Lon, 0.0);
+			FEarthMapMark& Mark = View->Marks.AddDefaulted_GetRef();
+			Mark.Kind = FEarthMapMark::EKind::Pal;
+			Mark.X = At.Y / 100.0;
+			Mark.Z = -At.X / 100.0;
+			Mark.Label = Friend.Name;
+			Mark.bPoint = Friend.bFavour;
 		}
 	}
 	View->Way.Reset();

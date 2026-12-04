@@ -13,7 +13,9 @@ export const LEGEND_H = 162;
 
 /** What each mark is, in the order the legend lists them. */
 export const KINDS = {
-  friend: { colour: "#40c860", words: "A friend", wide: 14, shape: "disc", points: true },
+  friend: { colour: "#40c860", words: "Another player", wide: 14, shape: "disc", points: true },
+  // Something talked to, where it was last talked to. One that has asked a favour is pointed to when it is off the map (`point`).
+  pal: { colour: "#5fd0ff", words: "A friend you talked to", wide: 13, shape: "heart", points: false },
   door: { colour: "#fffdf4", words: "A house you can go in", wide: 6, shape: "square", points: false },
   shop: { colour: "#ff6fae", words: "A shop, café or petrol station", wide: 9, shape: "square", points: false },
   work: { colour: "#b9783f", words: "An office, factory or warehouse", wide: 9, shape: "square", points: false },
@@ -35,6 +37,14 @@ const DOOR_OF = { shop: "shop", cafe: "shop", mall: "shop", fuel: "shop", office
 export const doorKind = (use) => DOOR_OF[use] ?? "door";
 /** How many rows the list under the large map has: its marks in two columns. */
 export const LEGEND_ROWS = Math.ceil(Object.keys(KINDS).length / 2);
+
+/** A heart about (x, y), `half` its half-width, as a path on a canvas: the mark of a friend talked to, on both maps. */
+export function heart(pen, x, y, half) {
+  pen.moveTo(x, y + half);
+  pen.bezierCurveTo(x - half * 1.75, y - half * 0.2, x - half * 0.8, y - half * 1.4, x, y - half * 0.45);
+  pen.bezierCurveTo(x + half * 0.8, y - half * 1.4, x + half * 1.75, y - half * 0.2, x, y + half);
+  pen.closePath();
+}
 
 /** M: small, large, hidden, small again. */
 export const nextSize = (size) => (size === 1 ? 2 : size === 2 ? 0 : 1);

@@ -254,6 +254,25 @@ struct FEarthPerson
 	FString Home;              // the name of their home, if set
 };
 
+/** Something I talked to, where I last talked to it: a friend for the maps (FriendMark in server/src/journal.ts). */
+struct FEarthFriend
+{
+	uint32 Thing = 0;
+	FString Sp;
+	FString Name;
+	double Lat = 0.0;
+	double Lon = 0.0;
+	bool bFavour = false; // it asked me a favour I have not done yet: somebody to go back to
+};
+
+/** A room with people in it now (roomList in server/src/rooms.ts). */
+struct FEarthRoomRow
+{
+	FString Room;
+	int32 N = 0;
+	TArray<FString> Names; // the first few of them
+};
+
 /** The signed-in player's home. */
 struct FEarthHome
 {
@@ -266,6 +285,7 @@ struct FEarthHome
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnEarthChat, const FString& /*Name*/, const FString& /*Text*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnEarthNotice, const FString& /*Text*/);
 DECLARE_MULTICAST_DELEGATE(FOnEarthWelcome);
+DECLARE_MULTICAST_DELEGATE(FOnEarthRooms);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnEarthRide, const FEarthRide& /*Mine*/);
 DECLARE_MULTICAST_DELEGATE(FOnEarthRideFail);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnEarthSay, const FEarthSay& /*Said*/);
@@ -348,6 +368,10 @@ public:
 	bool IsSignedIn() const { return bSignedIn; }
 	const FEarthHome& GetHome() const { return Home; }
 	const TArray<FEarthPerson>& GetPeople() const { return People; }
+	/** The things I talked to that are near, and whoever asked me a favour wherever they are: for the maps. */
+	const TArray<FEarthFriend>& GetFriends() const { return Friends; }
+	/** The rooms with people in them now, the fullest first. */
+	const TArray<FEarthRoomRow>& GetRoomRows() const { return RoomRows; }
 
 	void SendPosition(double Lat, double Lon, double Alt, double Yaw, bool bFlown = false);
 	void SendChat(const FString& Text);
@@ -356,6 +380,8 @@ public:
 	/** Sets my home to a place. */
 	void SendHome(double Lat, double Lon, const FString& Name);
 	void RequestPeople();
+	void RequestFriends();
+	void RequestRooms();
 
 	/** Asks to hop on something; the go-ahead comes back through OnRide. */
 	void SendRide(uint32 Thing, const FString& Sp);
@@ -456,6 +482,8 @@ public:
 	FOnEarthChat OnChat;
 	FOnEarthNotice OnNotice;
 	FOnEarthWelcome OnWelcome;
+	/** The list of rooms with people in them has come (somebody came or went, or it was asked for). */
+	FOnEarthRooms OnRooms;
 	FOnEarthRide OnRide;
 	FOnEarthRideFail OnRideFail;
 	FOnEarthSay OnSay;
@@ -503,6 +531,10 @@ private:
 	TSharedPtr<IWebSocket> Socket;
 	TMap<FString, FEarthPeer> Peers;
 	TArray<FEarthPerson> People;
+	TArray<FEarthFriend> Friends;
+	TArray<FEarthRoomRow> RoomRows;
+	bool bFriendsAsked = false;                // since the last welcome
+	double FriendsLat = 0.0, FriendsLon = 0.0; // where I was when I last asked for them
 	FEarthRide MyRide;
 	FString MyHat;
 	FEarthPet MyPet;

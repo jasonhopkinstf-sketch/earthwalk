@@ -9,6 +9,7 @@
 // The Windows game's is game/Source/EarthWalk/EarthWorldMap.cpp, by the same sums (mapview.js).
 
 import { MAX_ZOOM, MIN_ZOOM, START_ZOOM, TILE_PX, awayWords, geoOf, pointOf, tilesFor, zoomAbout } from "./mapview.js";
+import { KINDS, heart } from "./mapmarks.js";
 
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -88,7 +89,10 @@ export class WorldMap {
       this.drag = null;
       if (!d || !this.open || d.moved >= 4 || e.target !== c) return;
       const box = c.getBoundingClientRect();
-      this.choose(this.geoAt(e.clientX - box.left, e.clientY - box.top));
+      const x = e.clientX - box.left, y = e.clientY - box.top;
+      const friend = this.friendAt(x, y);
+      if (friend) this.chooseFriend(friend);
+      else this.choose(this.geoAt(x, y));
     });
     c.addEventListener("wheel", (e) => {
       e.preventDefault();
@@ -243,9 +247,21 @@ export class WorldMap {
     }
     pen.filter = "none";
 
-    // Friends, then me, then the place chosen.
+    // Things talked to (a heart each; named when one has asked a favour, or when there are few to name), the other
+    // players, then me, then the place chosen.
     pen.font = "600 12px system-ui, sans-serif";
     pen.textAlign = "center";
+    const pals = this.meetup.friends.map((f) => ({ f, at: this.screenOf(f.lat, f.lon) })).filter(({ at }) => at.x > -20 && at.y > -20 && at.x < w + 20 && at.y < h + 20);
+    for (const { f, at } of pals.sort((a, b) => (a.f.favour ? 1 : 0) - (b.f.favour ? 1 : 0))) {
+      pen.beginPath();
+      heart(pen, at.x, at.y, f.favour ? 9 : 7);
+      pen.fillStyle = KINDS.pal.colour;
+      pen.strokeStyle = "#26221f";
+      pen.lineWidth = 2.5;
+      pen.stroke();
+      pen.fill();
+      if (f.favour || pals.length <= 12) this.label(pen, f.name, at.x, at.y - 14);
+    }
     for (const peer of this.meetup.peers.values()) {
       if (!peer.hasPosition) continue;
       const at = this.screenOf(peer.lat, peer.lon);
@@ -306,6 +322,24 @@ export class WorldMap {
 
   // ---------------------------------------------------------------- choosing a place
 
+  /** The friend whose heart is under a point of the map, if any: the nearest within a finger's width. */
+  friendAt(x, y) {
+    let best = null, least = 16;
+    for (const f of this.meetup.friends) {
+      const at = this.screenOf(f.lat, f.lon);
+      const d = Math.hypot(at.x - x, at.y - y);
+      if (d < least) { least = d; best = f; }
+    }
+    return best;
+  }
+
+  /** A friend was clicked: the way there is offered, by their name. */
+  chooseFriend(f) {
+    const me = this.me();
+    this.setPick({ lat: f.lat, lon: f.lon, name: f.name, away: awayWords(me.lat, me.lon, f.lat, f.lon), friend: f });
+    this.draw();
+  }
+
   /** A place was clicked: it is marked, named (by its neighbourhood: the server tells the place search no more than that), and offered. */
   async choose(geo) {
     const me = this.me();
@@ -330,9 +364,10 @@ export class WorldMap {
     card.hidden = !pick;
     if (!pick) return;
     const title = pick.name === null ? "Looking that up..." : pick.name || "The place you picked";
-    card.replaceChildren(el("div", "title", title), el("div", "sub", `${pick.away}. How would you like to get there?`));
+    const who = pick.friend ? (pick.friend.favour ? "They asked you a favour. " : "A friend you talked to. ") : "";
+    card.replaceChildren(el("div", "title", title), el("div", "sub", `${who}${pick.away}. How would you like to get there?`));
     const row = el("div", "row");
-    const place = { name: pick.name ? `a spot in ${pick.name}` : "the place you picked", lat: pick.lat, lon: pick.lon };
+    const place = { name: pick.friend ? pick.name : pick.name ? `a spot in ${pick.name}` : "the place you picked", lat: pick.lat, lon: pick.lon };
     for (const [how, label, about] of [["taxi", "Call a taxi", "It comes to you. Hop on (E) and it drives you there."], ["fly", "Fly there", "You are carried there, and watch the world go by."], ["now", "Go there now", "You land there at once."]]) {
       const b = el("button", how === "taxi" ? "main" : "");
       b.type = "button";
