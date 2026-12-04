@@ -11,6 +11,15 @@ export interface NewsEntry { version: string; date: string; title: string; items
 
 export const NEWS: NewsEntry[] = [
   {
+    version: "0.2.56", date: "2026-12-05", title: "First steps, and walking while you type",
+    items: [
+      { text: "Somebody new gets six things to try, one at a time: look round, walk, fly, ride, chat, the menu. Backspace skips one. The menu has them under The basics." },
+      { text: "Start a line of chat while walking and you keep walking. In the chat box the arrows are yours: up goes, down stops, left and right turn. W, A, S, D take over." },
+      { text: "E gets you onto a car, a taxi or an animal from a low hover beside it. Higher up, it tells you to come down first." },
+      { text: "Somebody new arrives beside whoever invited them. Alone, they start on the Westhaven shore in Auckland, looking at the Harbour Bridge." },
+    ],
+  },
+  {
     version: "0.2.55", date: "2026-12-03", title: "A calmer walk, and your animal by its picture",
     items: [
       { text: "Characters walk and run more calmly: about two steps a second at a walk, softer arm swings, a little bounce, and a lean as they set off." },
