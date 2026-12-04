@@ -10,7 +10,8 @@
 //   server found a way, straight across country on an animal, or in one jump when it is far.
 
 import { MOUNTS } from "./riding.js";
-import { alongOf, CREEP_PACE, guideAim, guideTrip } from "./trafficmotion.js";
+import { AIM_MOST_M, alongOf, CREEP_PACE, guideAim, guidePose, guideTrip } from "./trafficmotion.js";
+import { arrivePace, DRIVE_PACES, DRIVE_WAIT_S, EDGE_LOOK_S, EDGE_STOP_M, edgeSpeed, UNBUILT_LOOKS, drivePaceStep, drivePaceWords, easeSpeed, joinLegs, PASS_EASE, PASS_M, speedAt } from "./driveplan.js";
 import { RIGS } from "./liferigs.js";
 
 /** How fast a thing walks when told to come or follow, by kind; the rest amble. */
@@ -25,6 +26,10 @@ const CROSS_COUNTRY_M = 1500;
 const ARRIVED_M = 6;
 /** A car driven along a road is there when it has this little of its way left. */
 const DRIVEN_END_M = 1.5;
+/** A frame of a drive is driven as no more than this long: what a slower frame is longer by, the car loses. */
+const DRIVE_FRAME_S = 0.05;
+/** Where the pace the player last had a drive at is kept, for the next. */
+const KEPT_PACE = "earthwalk.drivePace";
 
 export class Orders {
   /**
@@ -38,6 +43,10 @@ export class Orders {
     this.tricks = new Map(); // thing -> { sp, kind, start, x, z, yaw } for the moment a trick lasts
     this.trip = null; // where I am being taken: { thing, sp, name, x, z, path, i }
     this.remount = null; // what to get back on after a jump
+    /** How fast a drive goes: so many times the road's own speed (driveplan.js). The keys 1 and 2 change it as it drives. */
+    this.pace = 1;
+    try { const was = Number(localStorage.getItem(KEPT_PACE)); if (DRIVE_PACES.includes(was)) this.pace = was; } catch { /* no storage: the road's own speed */ }
+    this.paceHeld = {};
     this.meetup.addEventListener("order", (e) => this.onOrder(e.detail));
     this.riding.extras.push((dt, t) => this.frame(dt, t));
   }
@@ -86,8 +95,12 @@ export class Orders {
       // somebody who has taken the wheel since).
       const trip = this.trip;
       if (!trip || trip.thing !== o.thing || !trip.more || !path) return;
-      Object.assign(trip, { path, i: nearest(path), more: !!o.more, best: undefined, held: 0 });
-      if (trip.guide) this.driven(trip, o);
+      // It comes while the car is still some way from the end of the leg it is on (the server sends it from 400 m
+      // off): so it is added to what is left of that one, and the car drives to the end of its road and on. Taken
+      // by itself, the car would make straight for where the new leg begins, across whatever lies between.
+      const joined = joinLegs(trip.guide ? trip.path : [], trip.kmh, path, Array.isArray(o.v) && o.v.length === path.length ? o.v : null, p.position);
+      Object.assign(trip, { path: joined.path, i: nearest(joined.path), more: !!o.more, best: undefined, held: 0, waited: 0 });
+      if (trip.guide) this.driven(trip, { ...o, v: joined.kmh });
       return;
     }
     // A car keeps to roads, so without a way by road it jumps; an animal or a tractor can cut across country.
@@ -96,7 +109,9 @@ export class Orders {
       // (`more`: a long drive, of which this is the first leg; the server sends the next as its end comes near.)
       this.trip = { thing: o.thing, sp: o.sp, name: o.name, path: path ?? [target], i: path ? nearest(path) : 0, end: { lat: o.lat, lon: o.lon }, more: !!(path && o.more) };
       if (path && MOUNTS[o.sp]?.drive) this.driven(this.trip, o);
-      this.say(`${path ? "Driving" : "Riding"} to ${o.name}. Steer (WASD) to take over.`);
+      this.say(this.trip.guide
+        ? `Driving to ${o.name}${this.pace !== 1 ? `, ${drivePaceWords(this.pace)}` : ""}. 1 and 2 make it slower and faster, V changes the view (the mouse looks round), and W, A, S or D takes the wheel.`
+        : `${path ? "Driving" : "Riding"} to ${o.name}. Steer (WASD) to take over.`);
     } else {
       // Too far to go by road in this lifetime: one jump, and back on at the other end.
       this.say(`Off to ${o.name}!`);
@@ -116,12 +131,33 @@ export class Orders {
     trip.guide = guideTrip(o.thing, !!o.left, trip.path.map((q) => ({ x: q.x, y: q.z })), o.w > 0 ? o.w : 0);
     trip.along = alongOf(trip.guide, p.position.x, p.position.z).along;
     trip.st ??= { lag: 0 };
+    // (`v`: how fast the road is driven at each point of the way, in km/h, when the server says.)
+    trip.kmh = Array.isArray(o.v) && o.v.length === trip.guide.n ? o.v : null;
+    trip.speed ??= p.car ? Math.abs(p.car.speed) : 0;
+    trip.side ??= 0;
+  }
+
+  /** A drive goes a step slower or faster (the keys 1 and 2, while it drives), and the next drive as this one. */
+  setPace(pace) {
+    const was = this.pace;
+    this.pace = drivePaceStep(pace, 0);
+    if (this.pace !== was) { try { localStorage.setItem(KEPT_PACE, String(this.pace)); } catch { /* no storage: this drive only */ } }
+  }
+
+  /** A step slower (-1) or faster (1), and it says so: the keys 1 and 2 while a drive is under way, and the menu. */
+  stepPace(by) {
+    const was = this.pace;
+    this.setPace(drivePaceStep(this.pace, by));
+    this.say(this.pace === was ? `The drive already goes ${drivePaceWords(this.pace)}.` : `Driving ${drivePaceWords(this.pace)}${this.trip?.guide ? "" : ", the next time something drives you"}.`);
   }
 
   /** Before the player moves each frame: steers them along the way when they are being taken somewhere. */
   steer(dt) {
     const p = this.player;
+    if (!(dt > 0)) dt = 0; // (a clock that stood still, or went back: nothing moves)
     p.autopilot = null;
+    p.roadAhead = null;
+    this.riding.driveHint = "";
     if (this.remount && !p.waitingForGround) {
       // Arrived by jump: get back on, here.
       const { thing, sp } = this.remount;
@@ -153,9 +189,26 @@ export class Orders {
     }
     const ahead = trip.path[trip.i];
     const short = g ? g.length - trip.along + here.d : (trip.path.length - trip.i) * 1000 + Math.hypot(ahead.x - p.position.x, ahead.z - p.position.z);
-    const waiting = !!g && trip.st.rate > 0.3;
+    // Standing at the end of a leg for the next, or where the world ahead is not built yet (a fast drive outruns
+    // them both): that is waiting, not being held up, and it may go on a good while longer.
+    const legEnd = !!g && trip.more && g.length - trip.along < DRIVEN_END_M;
+    // (Looked at all the way from the car to as far as it looks: the pieces of the world do not come in the order
+    // of the road, and a corner of one not yet built stops the car as surely as the edge of them all.)
+    // `edge` is how far ahead the world is known to be built: the car eases off as that shrinks (edgeSpeed), and
+    // within EDGE_STOP_M of it, waits.
+    let edge = Infinity;
+    if (g) {
+      const reach = Math.max(EDGE_STOP_M, (trip.speed ?? 0) * EDGE_LOOK_S);
+      for (let k = 1; k <= UNBUILT_LOOKS && edge === Infinity; k++) {
+        const on = guidePose(g, Math.min(g.length, trip.along + (reach * k) / UNBUILT_LOOKS), traffic.hold);
+        if (this.world.groundHeight(on.x, on.y) === null) edge = (reach * (k - 1)) / UNBUILT_LOOKS;
+      }
+    }
+    const unbuilt = edge <= EDGE_STOP_M;
+    trip.waited = legEnd || unbuilt ? (trip.waited ?? 0) + dt : 0;
+    const waiting = (!!g && trip.st.rate > 0.3) || legEnd || unbuilt;
     if (trip.best === undefined || short < trip.best - 1.5 || waiting) { trip.best = Math.min(short, trip.best ?? short); trip.held = 0; } else trip.held = (trip.held ?? 0) + dt;
-    if (trip.held > 5 && trip.end) {
+    if ((trip.held > 5 || trip.waited > DRIVE_WAIT_S) && trip.end) {
       this.trip = null;
       this.say(`The road gave out. Off to ${trip.name} the quick way!`);
       this.remount = trip.sp === "taxi" ? null : { thing: trip.thing, sp: trip.sp };
@@ -165,28 +218,71 @@ export class Orders {
     }
     if (g) {
       const left = g.length - trip.along;
-      // (The end of a leg of a long drive, and the next has not come: it waits here, and after five seconds goes the quick way.)
-      if (trip.more && left < DRIVEN_END_M) return;
+      // The keys 1 and 2: a step slower, a step faster.
+      for (const [code, by] of [["Digit1", -1], ["Digit2", 1]]) {
+        const down = !p.typing && k.has(code);
+        if (down && !this.paceHeld[code]) this.stepPace(by);
+        this.paceHeld[code] = down;
+      }
+      // (For the camera at the roadside: where the road goes from here.)
+      p.roadAhead = (m) => {
+        const on = guidePose(g, Math.min(g.length, trip.along + m), traffic.hold);
+        return { x: on.x, z: on.y, yaw: (on.yaw * Math.PI) / 180 };
+      };
+      // (The end of a leg of a long drive, and the next has not come; or the world ahead is not built yet: it
+      // waits here, and after DRIVE_WAIT_S goes the quick way.)
+      if (legEnd || unbuilt) {
+        trip.speed = 0;
+        this.riding.driveHint = legEnd ? "looking up the road ahead" : "the world ahead is still being built";
+        return;
+      }
       if (left < DRIVEN_END_M) {
         this.trip = null;
         this.say(`Here we are: ${trip.name}.`);
         return;
       }
-      // It steers for a point of its way a little ahead: its lane, or out round a car at the kerb.
+      // How fast: the road's own speed here (the server's `v`: its limit, less through and before a bend) times the
+      // pace the rider has chosen; with no speeds from the server, the pace it always went at. It gathers and
+      // sheds speed as a car does.
       const base = left < 20 && !trip.more ? 0.4 : 0.8;
+      const road = trip.kmh ? speedAt(g.dist, trip.kmh, trip.along) : mine.mount.speed * base;
+      trip.speed = easeSpeed(trip.speed ?? 0, Math.min(road * arrivePace(this.pace, left, trip.more), edgeSpeed(edge, this.pace)), dt, this.pace);
       // Held back for another car it slows and stands (`rate` goes to 1), and sets off again when the way is clear.
       // Standing, it draws in to its kerb where there is room, to let the other by.
-      const go = Math.max(0, Math.min(1, 1 - (trip.st.rate ?? 0)));
-      const aim = guideAim(g, trip.along, p.position.x, p.position.z, mine.mount.speed * base * dt, traffic.hold, trip.st.tuck ?? 0, go, trip.st.tight ?? 0);
-      const dx = aim.x - p.position.x, dz = aim.y - p.position.z;
+      // (Driven faster than the road goes, it waits for nobody: it would stand more than it drove.)
+      const go = this.pace > 1 ? 1 : Math.max(0, Math.min(1, 1 - (trip.st.rate ?? 0)));
+      // A slower car in front going its way it goes by (`st.pass`): out to the side its kerb is not, and in again.
+      trip.side += ((trip.st.pass ? 1 : 0) - trip.side) * (1 - Math.exp(-PASS_EASE * dt));
+      // It steers for a point of its way a little ahead: its lane, or out round a car at the kerb.
+      // (A slow frame is not driven in one piece: a quarter of a second at eight times a motorway's speed is fifty
+      // metres in a straight line, off the bend and off the bridge. The car loses that time, and no more.)
+      const tick = Math.min(dt, DRIVE_FRAME_S), part = tick / Math.max(dt, 0.001);
+      const step = trip.speed * go * tick;
+      let aim = guideAim(g, trip.along, p.position.x, p.position.z, step, traffic.hold, trip.st.tuck ?? 0, go, trip.st.tight ?? 0);
+      // (So fast that a frame takes it past the point it would steer for: the point a frame's drive on, then.)
+      const leap = !aim.creep && step > AIM_MOST_M && aim.off < 3;
+      if (leap) {
+        const on = guidePose(g, Math.min(g.length, trip.along + step), traffic.hold, trip.st.tuck ?? 0, trip.st.tight ?? 0);
+        aim = { ...aim, x: on.x, y: on.y, yaw: on.yaw };
+      }
+      const lane = (aim.yaw * Math.PI) / 180, out = trip.side * PASS_M * (g.left ? 1 : -1);
+      const dx = aim.x + Math.cos(lane) * out - p.position.x, dz = aim.y + Math.sin(lane) * out - p.position.z;
       const far = Math.hypot(dx, dz);
-      traffic.guide(trip.thing, { trip: g, along: trip.along, pace: mine.mount.speed * base, st: trip.st, at: { x: p.position.x, y: p.position.z, yaw: (p.yaw * 180) / Math.PI } });
+      // (To the other cars it goes no faster than the road does: a drive at four times that would else wait for
+      // everything within a quarter of a kilometre, and stand more than it drove.)
+      traffic.guide(trip.thing, { trip: g, along: trip.along, pace: Math.min(trip.speed, road), passes: true, st: trip.st, at: { x: p.position.x, y: p.position.z, yaw: (p.yaw * 180) / Math.PI } });
+      this.riding.driveHint = `1 / 2: slower, faster · ${Math.round(trip.speed * go * 3.6)} km/h${this.pace !== 1 ? `, ${drivePaceWords(this.pace)}` : ""}`;
       if (far < 0.05) return;
-      p.autopilot = { dx: dx / far, dz: dz / far, pace: aim.creep ? Math.min(CREEP_PACE, far / Math.max(dt, 0.001)) / mine.mount.speed : base * go };
+      const most = far / Math.max(dt, 0.001);
+      const pace = aim.creep ? Math.min(CREEP_PACE, most) : leap ? Math.min(trip.speed * go * part, most) : trip.speed * go * part;
+      // (On its road it is not stopped by what stands beside it or in the middle of it, the pier of a bridge that a
+      // car out overtaking on a motorway would else drive into: player.js. Joining its road it minds the walls.)
+      p.autopilot = { dx: dx / far, dz: dz / far, pace: pace / mine.mount.speed, through: !aim.creep && aim.off < 3 };
       // The view follows the road: the way the lane runs here, or towards the line while the car is still joining it.
-      const want = aim.off > 1.5 ? Math.atan2(dx, -dz) : (aim.yaw * Math.PI) / 180;
+      const want = aim.off > 1.5 ? Math.atan2(dx, -dz) : lane;
       const turn = ((want - p.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-      if (!aim.creep) p.yaw += Math.max(-2.2 * dt, Math.min(2.2 * dt, turn));
+      const quick = 2.2 * Math.max(1, this.pace) * dt;
+      if (!aim.creep) p.yaw += Math.max(-quick, Math.min(quick, turn));
       return;
     }
     // Aim a little way ahead along the path, so corners are rounded and not jerked through.

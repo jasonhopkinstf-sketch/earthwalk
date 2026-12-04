@@ -130,6 +130,7 @@ const houses = new Houses({
 // Who is inside the shop, the office or the mall I am in; talk.js can speak to them.
 const people = new People({ world, player, meetup, houses });
 // Indoors the camera keeps under the ceilings, which nobody bumps into and so are not among the world's walls.
+player.carBetween = (a, b) => traffic.between(a, b);
 player.roofs = () => (houses.inside ? houses.inside.chunk.interiors?.get(houses.inside.door.id)?.meshes ?? [] : []);
 talk.people = people;
 const lunch = new Lunch({
@@ -650,6 +651,7 @@ function viewKey() {
   const onFoot = player.onFoot;
   const view = player.nextView();
   notice(view === "your seat" ? "Back in your seat."
+    : view === "from the roadside" ? "Looking from the roadside: a camera beside the road watches you go by, then another. V moves on."
     : view === "your own eyes" ? "Looking through your own eyes again."
     : onFoot ? `Looking ${view}. The wheel brings the camera nearer or further, and V moves on.`
     : `Looking ${view}. The mouse swings the camera round, the wheel brings it nearer or further, and V moves on.`);
@@ -697,6 +699,7 @@ function menuAction(id) {
   else if (id === "worldmap") worldmap.toggle();
   else if (id === "news") void openNews(false);
   else if (id === "above") viewKey();
+  else if (id === "slower" || id === "faster") orders.stepPace(id === "faster" ? 1 : -1);
   else if (id === "sound") void command("sound", sounds.enabled ? "off" : "on");
   else if (id === "lines") void command("lines", "");
   else if (id === "daytime") void command("time", daynight.setting === "real" && !daynight.trying ? "day" : "real");
@@ -993,7 +996,10 @@ async function command(name, arg) {
     notice("V   on foot: see yourself over your shoulder, then from behind, then through your own eyes again; the wheel brings");
     notice("    the camera nearer or further");
     notice("V   riding anything, or being carried by a train, a taxi or a friend: look down from above, then from high up,");
-    notice("    then back to your seat; the mouse swings the camera round and the wheel brings it nearer or further");
+    notice("    then from the roadside (a camera by the road ahead watches you go by, shot after shot), then back to your");
+    notice("    seat; from above the mouse swings the camera round and the wheel brings it nearer or further");
+    notice("1, 2   while a taxi or your car drives you somewhere: slower and faster, from a crawl to really fast; at the");
+    notice("    middle pace it keeps to each road's own speed");
     notice("/taxi <place>   call a taxi; it drives to you, and E beside it gets you a ride there");
     notice("E   at the front door of a house: go in, and E again just inside it to come out");
     notice("    an animal with a thought bubble over it is hungry: talk to it (T) with that food in your lunch box and it is fed;");

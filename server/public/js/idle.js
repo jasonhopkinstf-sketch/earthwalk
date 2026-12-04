@@ -12,6 +12,7 @@ import { animateAnimal, makeAnimal, wearHat } from "./avatars.js";
 import { makeHat } from "./hats.js";
 import { fidgetPose, idleAt, MUTTERS, noFidget, seedOf } from "./idlemoves.js";
 import { unlinedSprite } from "./look.js";
+import { lens } from "./lens.js";
 
 const LEG = 0.32; // from the hip down to the foot, as in avatars.js
 /** While any of these is on screen I am busy, not idle. */
@@ -218,7 +219,7 @@ export class Idle {
       who.group.add(who.bubble);
     }
     who.bubble.material = made.material;
-    const tall = 0.046 + 0.036 * made.lines;
+    const tall = (0.046 + 0.036 * made.lines) * lens.k;
     who.bubble.scale.set(tall * made.aspect, tall, 1);
     who.bubble.position.set(0, height, 0);
     who.bubble.visible = true;

@@ -1,6 +1,7 @@
 #include "EarthWalkCharacter.h"
 
 #include "EarthAnimalFigure.h"
+#include "EarthDrivePlan.h"
 #include "EarthMounts.h"
 #include "EarthWalkAvatar.h"
 #include "EarthWalkNet.h"
@@ -13,7 +14,9 @@
 #include "Engine/SkyLight.h"
 #include "EngineUtils.h"
 #include "EarthCompany.h"
+#include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -176,7 +179,10 @@ namespace
 		{ 0.0, 0.0, TEXT("your seat") },
 		{ 17.0, 28.6, TEXT("from above") },
 		{ 62.0, 48.7, TEXT("from high up") },
+		{ 0.0, 0.0, TEXT("from the roadside") },
 	};
+	/** The view from the roadside: the camera stands by the road ahead and watches the ride go by (FilmTick). */
+	constexpr int32 FilmRideView = 3;
 	/** Being carried, the hovering camera circles slowly until the mouse says where to look: degrees a second. */
 	constexpr double RideDriftDeg = 5.2;
 }
@@ -187,13 +193,31 @@ FString AEarthWalkCharacter::NextRideView()
 	{
 		return FString();
 	}
-	SetRideView((RideView + 1) % UE_ARRAY_COUNT(RideViews));
+	int32 Next = (RideView + 1) % UE_ARRAY_COUNT(RideViews);
+	if (Next == FilmRideView && bFlown)
+	{
+		Next = 0; // (in the air there is no roadside to stand at)
+	}
+	SetRideView(Next);
 	return RideViews[RideView].Name;
 }
 
 void AEarthWalkCharacter::SetRideView(int32 NewView)
 {
+	const bool bWasFilm = RideView == FilmRideView;
 	RideView = FMath::Clamp(NewView, 0, static_cast<int32>(UE_ARRAY_COUNT(RideViews)) - 1);
+	if (bWasFilm && RideView != FilmRideView && FilmFov0 > 0.f)
+	{
+		Camera->SetFieldOfView(FilmFov0); // the camera's own lens again
+	}
+	if (RideView == FilmRideView && !bWasFilm)
+	{
+		FilmFov0 = Camera->FieldOfView;
+		Film = FFilm();
+		FilmWas = GetActorLocation();
+		FilmCourse = FMath::DegreesToRadians(FacingYaw());
+		FilmSpeed = GetVelocity().Size2D() / 100.0;
+	}
 	RideZoom = 1.0;
 	RideOrbit = 0.0;
 	RideLift = 0.0;
@@ -288,6 +312,162 @@ void AEarthWalkCharacter::HoverTick(float DeltaSeconds, APlayerController* PC)
 	RideTiltNow = RideTiltNow <= 0.0 ? Tilt : FMath::FInterpTo(RideTiltNow, Tilt, DeltaSeconds, 5.0);
 	Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, static_cast<float>(Arm), DeltaSeconds, 6.f);
 	Boom->SetWorldRotation(FRotator(-RideTiltNow, Yaw, 0.0));
+}
+
+/**
+ * The camera at the roadside (EarthDrivePlan.h; film of player.js): it stands beside the road ahead and watches
+ * the ride come and go by, or goes along with it for a while; then the next shot, from somewhere else. The arm
+ * that carries the camera is pointed from where the camera is to stand, and made as long as it is far.
+ */
+void AEarthWalkCharacter::FilmTick(float DeltaSeconds, APlayerController* PC)
+{
+	if (!Mount && !bCarried)
+	{
+		SetRideView(0); // on foot again
+		return;
+	}
+	const AEarthWorld* Earth = AEarthWorld::Get(this);
+	const UEarthCompany* Company = Earth ? Earth->GetCompany() : nullptr;
+	const double Dt = DeltaSeconds;
+	// Which way the ride is going and how fast, from where it was a frame ago.
+	const FVector Here = GetActorLocation();
+	const FVector Step = Here - FilmWas;
+	FilmWas = Here;
+	const double Moved = Step.Size2D();
+	if (Dt > 0.0 && Moved < 50000.0)
+	{
+		const double Now = Moved / Dt / 100.0;
+		FilmSpeed += (Now - FilmSpeed) * (1.0 - FMath::Exp(-6.0 * Dt));
+		if (Now > 1.0)
+		{
+			FilmCourse += FMath::FindDeltaAngleRadians(FilmCourse, FMath::Atan2(Step.Y, Step.X)) * (1.0 - FMath::Exp(-2.5 * Dt));
+		}
+	}
+	const FVector2D P(Here.Y / 100.0, -Here.X / 100.0); // metres east and south
+	const double FeetM = FeetLocation().Z / 100.0;
+	double Ground = 0.0;
+	const bool bTunnel = Earth && Earth->TerrainHeightAt(P.X, P.Y, Ground) && FeetM < Ground - 2.0;
+	if (Film.Shot)
+	{
+		Film.Age += Dt;
+		const double Past = (P.X - Film.Road.X) * FMath::Sin(Film.RoadYaw) - (P.Y - Film.Road.Y) * FMath::Cos(Film.RoadYaw);
+		const double Off = Film.bHasAt ? FMath::Sqrt(FMath::Square(P.X - Film.At.X) + FMath::Square(P.Y - Film.At.Y)) : 0.0;
+		if (bTunnel != Film.bTunnel || EarthDrive::FilmOver(*Film.Shot, Film.Age, Past, Off, Film.Hidden, FilmSpeed))
+		{
+			Film.Shot = nullptr;
+		}
+	}
+	if (!Film.Shot)
+	{
+		NewFilmShot(FilmCourse, FilmSpeed, bTunnel, P, FeetM);
+	}
+	if (Film.Shot->bRide)
+	{
+		// Going along with the ride: it keeps its place beside it, and comes round a bend a little after it.
+		Film.Yaw += FMath::FindDeltaAngleRadians(Film.Yaw, FilmCourse) * (1.0 - FMath::Exp(-2.0 * Dt));
+		const FVector2D Spot = EarthDrive::FilmSpot(*Film.Shot, P, Film.Yaw, Film.bFlip);
+		double There = 0.0;
+		const bool bGround = !bTunnel && Earth && Earth->TerrainHeightAt(Spot.X, Spot.Y, There);
+		Film.At = FVector(Spot.X, Spot.Y, FMath::Max(bGround ? There + 0.5 : -1e9, FeetM + Film.Shot->Up));
+		Film.bHasAt = true;
+	}
+	// What it looks at: the ride, a little above the road.
+	Boom->TargetOffset = FVector(0.0, 0.0, (FeetM + 1.2) * 100.0 - Boom->GetComponentLocation().Z);
+	const FVector Eye = Boom->GetComponentLocation() + Boom->TargetOffset;
+	const FVector Cam(-Film.At.Y * 100.0, Film.At.X * 100.0, Film.At.Z * 100.0);
+	const FVector To = Eye - Cam;
+	const double Far = FMath::Max(1.0, To.Size());
+	// A house between the camera and the ride for more than a moment ends the shot (FilmOver); and so does
+	// another car, for a camera low enough to be behind one.
+	bool bWall = false;
+	if (Far > 300.0)
+	{
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(EarthWalkFilm), false, this);
+		bWall = GetWorld()->LineTraceSingleByChannel(Hit, Cam, Cam + (To / Far) * (Far - 200.0), ECC_Camera, Params);
+	}
+	const bool bCar = !bWall && Film.At.Z - FeetM < 3.0 && Company && Company->CarBetween(Film.At.X, Film.At.Y, P.X, P.Y);
+	Film.Hidden = bWall || bCar ? Film.Hidden + Dt : 0.0;
+	// The lens: long while the ride is far off and wider as it comes near, so that it fills much the same of the
+	// picture. (The sums are in the angle from top to bottom; the engine's camera is set by the angle from side to side.)
+	FVector2D Size(16.0, 9.0);
+	if (GEngine && GEngine->GameViewport)
+	{
+		GEngine->GameViewport->GetViewportSize(Size);
+	}
+	const double Aspect = Size.Y > 0.0 ? Size.X / Size.Y : 16.0 / 9.0;
+	const double Most = FMath::RadiansToDegrees(2.0 * FMath::Atan(FMath::Tan(FMath::DegreesToRadians(FilmFov0) / 2.0) / Aspect));
+	const double Long = EarthDrive::FilmLens(*Film.Shot, Far / 100.0, Most);
+	Film.Lens = Film.Lens <= 0.0 ? Long : Film.Lens + (Long - Film.Lens) * (1.0 - FMath::Exp(-4.0 * Dt));
+	Camera->SetFieldOfView(static_cast<float>(FMath::RadiansToDegrees(2.0 * FMath::Atan(FMath::Tan(FMath::DegreesToRadians(Film.Lens) / 2.0) * Aspect))));
+	Boom->TargetArmLength = static_cast<float>(Far);
+	Boom->SetWorldRotation(To.Rotation());
+	// -EWFilmLog: each shot as it begins, for tests.
+	static const bool bFilmLog = FParse::Param(FCommandLine::Get(), TEXT("EWFilmLog"));
+	if (bFilmLog && Film.Age == 0.0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("EarthWalk: film: the %s shot%s, the camera %.0f m from the ride and %.1f m over its road, lens %.0f degrees, going %.0f km/h"),
+			Film.Shot->Name, Film.bFlip ? TEXT(" (mirrored)") : TEXT(""), Far / 100.0, Film.At.Z - FeetM, Long, FilmSpeed * 3.6);
+	}
+}
+
+/** The next shot of the camera at the roadside: where it stands, or how it goes along. */
+void AEarthWalkCharacter::NewFilmShot(double Heading, double Speed, bool bTunnel, const FVector2D& At, double FeetM)
+{
+	const AEarthWorld* Earth = AEarthWorld::Get(this);
+	const UEarthCompany* Company = Earth ? Earth->GetCompany() : nullptr;
+	Film = FFilm();
+	Film.bTunnel = bTunnel;
+	Film.Road = At;
+	Film.RoadYaw = Heading;
+	Film.Yaw = Heading;
+	if (bTunnel)
+	{
+		Film.Shot = &EarthDrive::FilmTunnel; // (under the ground there is nowhere to stand but in the tunnel)
+		return;
+	}
+	for (int32 Try = 0; Try < EarthDrive::NumFilmShots; ++Try)
+	{
+		const int32 Index = FilmShotsTaken++;
+		const EarthDrive::FFilmShot& Shot = EarthDrive::FilmShots[Index % EarthDrive::NumFilmShots];
+		const bool bFlip = (Index / EarthDrive::NumFilmShots) % 2 == 1;
+		if (Shot.bRide)
+		{
+			Film.Shot = &Shot;
+			Film.bFlip = bFlip;
+			return;
+		}
+		const double Lead = EarthDrive::FilmLead(Shot, Speed);
+		FVector2D Road(At.X + FMath::Sin(Heading) * Lead, At.Y - FMath::Cos(Heading) * Lead);
+		double RoadYaw = Heading;
+		if (Company)
+		{
+			Company->RoadAhead(Lead, Road, RoadYaw);
+		}
+		const FVector2D Spot = EarthDrive::FilmSpot(Shot, Road, RoadYaw, bFlip);
+		double Ground = 0.0;
+		if (!Earth || !Earth->TerrainHeightAt(Spot.X, Spot.Y, Ground))
+		{
+			continue; // the world is not built over there yet: the next kind of shot
+		}
+		// (Where a house stands, from its roof.)
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(EarthWalkFilmSpot), false, this);
+		const FVector Top(-Spot.Y * 100.0, Spot.X * 100.0, (Ground + 90.0) * 100.0);
+		const bool bRoof = GetWorld()->LineTraceSingleByChannel(Hit, Top, Top - FVector(0.0, 0.0, (90.0 - Shot.Up + 0.4) * 100.0), ECC_Camera, Params);
+		// (On a bridge the ground is far below the road: the camera stands in the air beside the deck.)
+		double Under = 0.0;
+		const double Deck = Earth->TerrainHeightAt(At.X, At.Y, Under) && FeetM - Under > EarthDrive::FilmDeckM ? FeetM + Shot.Up : -1e9;
+		Film.Shot = &Shot;
+		Film.bFlip = bFlip;
+		Film.Road = Road;
+		Film.RoadYaw = RoadYaw;
+		Film.Yaw = RoadYaw;
+		Film.At = FVector(Spot.X, Spot.Y, FMath::Max(Deck, bRoof ? Hit.ImpactPoint.Z / 100.0 + 1.5 : Ground + Shot.Up));
+		Film.bHasAt = true;
+		return;
+	}
+	Film.Shot = &EarthDrive::FilmShots[1];
 }
 
 FVector AEarthWalkCharacter::FeetLocation() const
@@ -432,11 +612,12 @@ void AEarthWalkCharacter::SetCarried(bool bInCarried)
 	ApplySeat();
 }
 
-void AEarthWalkCharacter::SetAutopilot(const FVector2D& NorthEast, double Pace)
+void AEarthWalkCharacter::SetAutopilot(const FVector2D& NorthEast, double Pace, bool bExact)
 {
 	bAutopilot = true;
 	AutoNorthEast = NorthEast;
 	AutoPace = Pace;
+	bAutoExact = bExact;
 }
 
 /** Moving while on a mount: at its pace, where the player steers or where it is taking them. */
@@ -521,9 +702,21 @@ void AEarthWalkCharacter::DriveTick(float DeltaSeconds, APlayerController* PC, f
 	const FVector Going = GetVelocity();
 	if (bAuto)
 	{
-		SetDriveFriction(false);
-		Movement->MaxWalkSpeed = static_cast<float>(Mount->Speed * 100.0 * AutoPace);
-		AddMovementInput(FVector(AutoNorthEast.X, AutoNorthEast.Y, 0.0), 1.f);
+		if (bAutoExact)
+		{
+			// A drive whose speed is worked out for it (the road's own, times the pace chosen): the car is carried at
+			// just that, as it is at the wheel, and does not gather or shed speed by itself.
+			SetDriveFriction(true);
+			const double Speed = Mount->Speed * 100.0 * AutoPace;
+			Movement->MaxWalkSpeed = static_cast<float>(FMath::Max(Mount->Top * 130.0, Speed * 1.3));
+			Movement->Velocity = FVector(AutoNorthEast.X * Speed, AutoNorthEast.Y * Speed, Movement->Velocity.Z);
+		}
+		else
+		{
+			SetDriveFriction(false);
+			Movement->MaxWalkSpeed = static_cast<float>(Mount->Speed * 100.0 * AutoPace);
+			AddMovementInput(FVector(AutoNorthEast.X, AutoNorthEast.Y, 0.0), 1.f);
+		}
 		// The car's own state follows, so that taking the wheel again starts from how it is going.
 		Car.Heading = Car.View = FMath::DegreesToRadians(Look.Yaw);
 		Car.Look = 0.0;
@@ -801,6 +994,7 @@ void AEarthWalkCharacter::Tick(float DeltaSeconds)
 			if (const UEarthWalkNet* Room = GetGameInstance() ? GetGameInstance()->GetSubsystem<UEarthWalkNet>() : nullptr)
 			{
 				Room->OnNotice.Broadcast(RideView == 0 ? FString(TEXT("Back in your seat."))
+					: RideView == FilmRideView ? FString(TEXT("Looking from the roadside: the camera stands by the road ahead and watches you go by, shot after shot. V moves on."))
 					: FString::Printf(TEXT("Looking %s. Hold the mouse button and move it to swing the camera, the wheel brings it nearer or further, and V moves on."), *Name));
 			}
 		}
@@ -834,14 +1028,18 @@ void AEarthWalkCharacter::Tick(float DeltaSeconds)
 			(View == EEarthView::Shoulder ? ShoulderDistance : FarDistance) = ArmTarget;
 		}
 	}
-	// -EWRideView=1 or 2 goes to the view from above (or from high up) as soon as the player is on something, for pictures.
+	// -EWRideView=1, 2 or 3 goes to the view from above (from high up, from the roadside) as soon as the player is on something, for pictures.
 	static const int32 TestRideView = []() { int32 Value = 0; FParse::Value(FCommandLine::Get(), TEXT("-EWRideView="), Value); return Value; }();
 	if (TestRideView > 0 && !bRideViewTested && (Mount || bCarried))
 	{
 		bRideViewTested = true;
 		SetRideView(TestRideView);
 	}
-	if (RideView > 0)
+	if (RideView == FilmRideView)
+	{
+		FilmTick(DeltaSeconds, PC);
+	}
+	else if (RideView > 0)
 	{
 		HoverTick(DeltaSeconds, PC);
 	}

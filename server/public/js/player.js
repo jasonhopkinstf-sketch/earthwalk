@@ -4,6 +4,8 @@
 
 import * as THREE from "three";
 import { stepCar } from "./cardrive.js";
+import { FILM_DECK_M, FILM_SHOTS, FILM_TUNNEL, filmLead, filmLens, filmOver, filmSpot } from "./driveplan.js";
+import { lens } from "./lens.js";
 
 const EYE_HEIGHT = 1.6;
 const WALK = 4.5;
@@ -16,6 +18,7 @@ const BODY_RADIUS = 0.45;
 const LOOK = 0.0022; // radians per pixel of mouse movement
 const RIDING_EYE = 0.85; // eyes above the seat
 /** A car is wider than a walker, and its bumper is lower than a chest. */
+const FLOOR_STEP_M = 1.5; // something ridden finds its floor every so far of the way it moves in a frame
 const CAR_RADIUS = 1.25;
 const CAR_BUMPER = 0.6;
 /** What a car keeps of its speed when it meets a wall: a bump, never a crash. */
@@ -28,6 +31,7 @@ export const VIEWS = [
   { name: "your seat" },
   { name: "from above", far: 17, tilt: 0.5 },
   { name: "from high up", far: 62, tilt: 0.85 },
+  { name: "from the roadside", film: true }, // a camera beside the road that watches the ride go by (film, below)
 ];
 /**
  * The views on foot (the V key), as in the Windows game (AEarthWalkCharacter::ApplyView): through your own eyes,
@@ -99,6 +103,13 @@ export class Player {
     this.zoom = 1; // nearer or further, by the mouse wheel
     this.drift = false; // circling by itself
     this.boom = null; // from the rider to the hovering camera
+    /** The camera at the roadside: the shot it is taking, how many it has taken, and the lens the other views use. */
+    this.shot = null;
+    this.shots = 0;
+    this.fov0 = camera.fov;
+    /** Set while a car drives the player along a road (orders.js): where the road is so many metres on, { x, z, yaw }. */
+    this.roadAhead = null;
+    this.carBetween = null; // (a, b) => whether a car is between two spots (main.js, from the traffic): for the camera at the roadside
     this.was = new THREE.Vector3();
     this.still = 0;
     this.ray = new THREE.Raycaster();
@@ -174,7 +185,9 @@ export class Player {
       this.foot = (this.foot + 1) % FOOT_VIEWS.length;
       return FOOT_VIEWS[this.foot].name;
     }
-    this.setView((this.view + 1) % VIEWS.length);
+    let next = (this.view + 1) % VIEWS.length;
+    if (VIEWS[next].film && this.flight) next = (next + 1) % VIEWS.length; // (a flight has no road to stand beside)
+    this.setView(next);
     return VIEWS[this.view].name;
   }
 
@@ -190,6 +203,7 @@ export class Player {
     this.zoom = 1;
     this.drift = view > 0;
     this.boom = null;
+    this.shot = null;
     if (this.car) this.car.look = 0;
     if (this.still > 0.5) this.course = this.car ? this.car.heading : this.yaw;
   }
@@ -352,6 +366,73 @@ export class Player {
   }
 
   /**
+   * The camera at the roadside (driveplan.js): it stands beside the road ahead and watches the ride come and go
+   * by, or goes along with it for a while; then the next shot, from somewhere else.
+   */
+  film(dt) {
+    const p = this.position;
+    const speed = this.pace;
+    const heading = this.still < 1 ? this.course : this.car ? this.car.heading : this.yaw;
+    const feet = p.y - (this.mount ? this.mount.seat : 1);
+    const eye = new THREE.Vector3(p.x, feet + 1, p.z);
+    const tunnel = this.inTunnel();
+    let s = this.shot;
+    if (s) {
+      s.age += dt;
+      const past = (p.x - s.road.x) * Math.sin(s.road.yaw) - (p.z - s.road.z) * Math.cos(s.road.yaw);
+      const off = s.at ? Math.hypot(p.x - s.at.x, p.z - s.at.z) : 0;
+      if (tunnel !== s.tunnel || filmOver(s.shot, s.age, past, off, s.hidden, speed)) s = null;
+    }
+    if (!s) s = this.shot = this.newShot(heading, speed, tunnel, feet);
+    if (s.shot.kind === "ride") {
+      // Going along with the ride: it keeps its place beside it, and comes round a bend a little after it.
+      s.yaw += wrap(heading - s.yaw) * (1 - Math.exp(-2 * dt));
+      const spot = filmSpot(s.shot, p, s.yaw, s.flip);
+      const ground = tunnel ? null : this.world.groundHeight(spot.x, spot.z);
+      s.at = new THREE.Vector3(spot.x, Math.max(ground === null ? -Infinity : ground + 0.5, feet + s.shot.up), spot.z);
+    }
+    // A house between the camera and the ride for more than a moment ends the shot (filmOver); and so does
+    // another car, for a camera low enough to be behind one.
+    const to = eye.clone().sub(s.at);
+    const far = to.length();
+    const wall = far > 3 ? this.cameraHit(s.at, to.clone().divideScalar(far), far - 2) : null;
+    const car = !wall && s.at.y - feet < 3 && !!this.carBetween?.(s.at, p);
+    s.hidden = wall || car ? s.hidden + dt : 0;
+    // The lens: long while the ride is far off and wider as it comes near, so that it fills much the same of the picture.
+    const long = filmLens(s.shot, far, this.fov0);
+    s.fov = s.fov === undefined ? long : s.fov + (long - s.fov) * (1 - Math.exp(-4 * dt));
+    if (Math.abs(this.camera.fov - s.fov) > 0.01) { this.camera.fov = s.fov; this.camera.updateProjectionMatrix(); }
+    lens.k = Math.tan((this.camera.fov * Math.PI) / 360) / Math.tan((this.fov0 * Math.PI) / 360);
+    this.camera.position.copy(s.at);
+    this.camera.lookAt(eye);
+  }
+
+  /** The next shot of the camera at the roadside: where it stands, or how it goes along. */
+  newShot(heading, speed, tunnel, feet) {
+    const p = this.position;
+    const riding = (shot, flip) => ({ shot, flip, tunnel, road: { x: p.x, z: p.z, yaw: heading }, yaw: heading, at: null, age: 0, hidden: 0 });
+    if (tunnel) return riding(FILM_TUNNEL, false); // (under the ground there is nowhere to stand but in the tunnel)
+    for (let tries = 0; tries < FILM_SHOTS.length; tries++) {
+      const index = this.shots++;
+      const shot = FILM_SHOTS[index % FILM_SHOTS.length];
+      const flip = Math.floor(index / FILM_SHOTS.length) % 2 === 1;
+      if (shot.kind === "ride") return riding(shot, flip);
+      const lead = filmLead(shot, speed);
+      const road = this.roadAhead?.(lead) ?? { x: p.x + Math.sin(heading) * lead, z: p.z - Math.cos(heading) * lead, yaw: heading };
+      const spot = filmSpot(shot, road, road.yaw, flip);
+      const ground = this.world.groundHeight(spot.x, spot.z);
+      if (ground === null) continue; // the world is not built over there yet: the next kind of shot
+      // (Where a house stands, from its roof.)
+      const roof = this.hit(new THREE.Vector3(spot.x, ground + 90, spot.z), new THREE.Vector3(0, -1, 0), 90 - shot.up + 0.4);
+      // (On a bridge the ground is far below the road: the camera stands in the air beside the deck.)
+      const under = this.world.groundHeight(p.x, p.z);
+      const deck = under !== null && feet - under > FILM_DECK_M ? feet + shot.up : -Infinity;
+      return { shot, flip, tunnel, road, yaw: road.yaw, at: new THREE.Vector3(spot.x, Math.max(deck, roof ? roof.point.y + 1.5 : ground + shot.up), spot.z), age: 0, hidden: 0 };
+    }
+    return riding(FILM_SHOTS[1], false);
+  }
+
+  /**
    * The camera behind the player on foot: over the shoulder, or further back. It looks where the player looks,
    * hangs on an arm from just above their head, and comes in along that arm rather than go behind a wall or
    * through a ceiling; it never goes under the ground.
@@ -431,12 +512,23 @@ export class Player {
           move.set(sin * forward + cos * strafe, 0, -cos * forward + sin * strafe);
           if (move.lengthSq() > 1) move.normalize();
           if (auto) move.set(auto.dx, 0, auto.dz);
-          this.moveHorizontally(move.multiplyScalar(m.speed * (auto ? auto.pace : fast ? 1 : 0.55) * dt));
+          move.multiplyScalar(m.speed * (auto ? auto.pace : fast ? 1 : 0.55) * dt);
+          // (Driven down its own lane it goes where the road goes: the end of a railing that juts into the lane, or a
+          // house the straight line of a long frame cuts the corner of, is not there for it to drive into.)
+          if (auto?.through) this.position.add(move);
+          else this.moveHorizontally(move);
         }
         // A boat keeps to the water, and everything else keeps off it.
         const wet = this.world.waterAt(this.position.x, this.position.z);
         const feet = from.y - m.seat;
-        let ground = this.world.floorAt(this.position.x, this.position.z, feet);
+        // (The floor is followed a little at a time: a fast car, or a slow frame, covers more of the ramp up on to
+        // a bridge than one step up, and would drive on underneath the deck.)
+        const gone = Math.hypot(this.position.x - from.x, this.position.z - from.z);
+        const steps = Math.max(1, Math.ceil(gone / FLOOR_STEP_M));
+        let ground = feet;
+        for (let i = 1; i <= steps && ground !== null; i++) {
+          ground = this.world.floorAt(from.x + ((this.position.x - from.x) * i) / steps, from.z + ((this.position.z - from.z) * i) / steps, ground);
+        }
         // On a bridge the water is under the wheels, not round them. (And a boat does not sail up on to one.)
         const land = this.world.groundHeight(this.position.x, this.position.z);
         const onDeck = ground !== null && land !== null && ground > land + 0.4;
@@ -507,6 +599,8 @@ export class Player {
 
     this.track(dt);
     if (this.view && !this.mount && !this.carried && !this.flight) this.setView(0); // on foot again
+    if (this.view && VIEWS[this.view].film && !this.waitingForGround) return this.film(dt);
+    if (this.camera.fov !== this.fov0) { this.camera.fov = this.fov0; this.camera.updateProjectionMatrix(); lens.k = 1; } // (the roadside camera's long lens)
     if (this.view && !this.waitingForGround) return this.hover(dt);
     if (this.car && this.mount && !this.waitingForGround) return this.chase(dt);
     if (this.foot && this.onFoot && !this.waitingForGround) return this.behind(dt);

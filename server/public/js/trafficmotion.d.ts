@@ -3,15 +3,18 @@ export interface TripInput { id: number; w: number; left: boolean; da: number; d
 export interface PreparedTrip extends TripInput { n: number; dist: Float64Array; time: number; length: number; period: number; shift: number }
 export interface CarPose { x: number; y: number; yaw: number; moving: boolean; leg: number; pace: number; inLane: boolean; lift: number; rolled: number; out: boolean; over: boolean; gone: boolean; fade: number; until?: number }
 export interface KerbSpot { x: number; y: number; key: string }
-export interface CarState { lag: number; rate?: number; tuck?: number; tight?: number; from?: number; blocked?: boolean; byCar?: boolean; stuck?: number; ghost?: number }
+export interface CarState { lag: number; rate?: number; tuck?: number; tight?: number; from?: number; blocked?: boolean; byCar?: boolean; stuck?: number; ghost?: number; pass?: boolean }
 export interface CarBox { x: number; y: number; fx: number; fy: number }
 /** A guided car: how far down its way it is, how fast it goes when nothing holds it, and where it really is when that is not quite on its way. */
-export interface Guided { along: number; pace: number; at?: { x: number; y: number; yaw: number } }
+export interface Guided { along: number; pace: number; at?: { x: number; y: number; yaw: number }; passes?: boolean }
 /** A car somebody drives with their own hands, or has left standing. */
 export interface Loose { x: number; y: number; yaw: number; speed: number }
 export interface GivingCar { trip: PreparedTrip; st: CarState; pose?: CarPose; box?: CarBox; guide?: Guided }
 export interface LooseCar { trip: { id: number }; st: CarState; loose: Loose; box?: CarBox }
 export const CAR_LONG: number;
+export const PASS_AHEAD_S: number;
+export const PASS_AHEAD_M: number;
+export const PASS_LANE_M: number;
 export const CAR_WIDE: number;
 export const KERB_GAP: number;
 export const KERB_SQUEEZE: number;

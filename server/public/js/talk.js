@@ -8,6 +8,7 @@
 
 import * as THREE from "three";
 import { hash32 } from "./lifemotion.js";
+import { keepSize } from "./lens.js";
 
 /** What each kind of thing is called. */
 export const CALLED = {
@@ -68,6 +69,7 @@ function bubble(name, text) {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, sizeAttenuation: false, depthTest: false, transparent: true }));
   const h = 0.00068 * canvas.height;
   sprite.scale.set((h * canvas.width) / canvas.height, h, 1);
+  keepSize(sprite);
   sprite.center.set(0.5, 0);
   sprite.renderOrder = 11;
   sprite.layers.set(1); // not on the little map (minimap.js, NOT_ON_MAP)

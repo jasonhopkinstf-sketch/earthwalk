@@ -83,9 +83,10 @@ public:
 	 * fare, or a car or a taxi driving somebody to a place. Trip is its way (EarthLife::GuideTrip), Along how many
 	 * metres down it the car is, Pace how fast it goes when nothing holds it, St its own state, kept by whoever
 	 * moves it; and, when bAt, where it really is (x east, y south, compass heading). After the frame's giving
-	 * way St->Rate says how far it is held back (1: standing) and St->Lag for how long.
+	 * way St->Rate says how far it is held back (1: standing) and St->Lag for how long. bPasses: it goes by a
+	 * slower car in its lane and does not wait behind it (St->bPass then says it is going by one just now).
 	 */
-	void Guide(uint32 Thing, const TSharedPtr<EarthLife::FTrip>& Trip, const TSharedPtr<EarthLife::FGiveState>& St, double Along, double Pace, bool bAt = false, double AtX = 0.0, double AtY = 0.0, double AtYaw = 0.0);
+	void Guide(uint32 Thing, const TSharedPtr<EarthLife::FTrip>& Trip, const TSharedPtr<EarthLife::FGiveState>& St, double Along, double Pace, bool bAt = false, double AtX = 0.0, double AtY = 0.0, double AtYaw = 0.0, bool bPasses = false);
 	/** Tells a guided car's way what stands beside it, when that has changed since it was last told. */
 	const EarthLife::FTrip& Spotted(const EarthLife::FTrip& Trip) const;
 	/** How much stands at a kerb spot just now, as giving way last had it: for whoever works out a guided car's place. */
@@ -325,6 +326,7 @@ private:
 		TSharedPtr<EarthLife::FGiveState> St;
 		double Along = 0.0;
 		double Pace = 0.0;
+		bool bPasses = false;
 		bool bAt = false;
 		double AtX = 0.0;
 		double AtY = 0.0;

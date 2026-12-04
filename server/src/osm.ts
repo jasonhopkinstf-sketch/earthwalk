@@ -72,6 +72,8 @@ export interface Road {
   id: number; cls: RoadClass; width: number; pts: Pt[]; name?: string;
   /** Roads only: the map's kind of road (residential, primary...), and whether traffic may only go the way it is drawn. */
   hw?: string; oneway?: boolean;
+  /** Roads only: the speed limit posted on it, in kilometres an hour, where the map says. */
+  kmh?: number;
   /**
    * A stretch that leaves the ground (spans.ts): on a bridge, or in a tunnel. `layer` is the map's own
    * number for what is above what (1, 2... up, -1, -2... down); it is not a height. `form` is the map's
@@ -785,6 +787,17 @@ export function roadOf(id: number, tags: Record<string, string>, pts: Pt[]): Roa
   return road;
 }
 
+/**
+ * A posted speed limit as the map writes it, in kilometres an hour: "50", "30 mph". Anything else ("walk",
+ * "signals", "none") is no number, and neither is one no road has.
+ */
+export function limitOf(tag: string | undefined): number | undefined {
+  const m = /^\s*(\d{1,3})\s*(mph|km\/h|kmh|kph)?\s*$/i.exec(tag ?? "");
+  if (!m) return undefined;
+  const kmh = Math.round(+m[1] * (m[2]?.toLowerCase() === "mph" ? 1.609 : 1));
+  return kmh >= 5 && kmh <= 140 ? kmh : undefined;
+}
+
 function groundRoadOf(id: number, tags: Record<string, string>, pts: Pt[]): Road | null {
   const hw = tags.highway;
   if (hw) {
@@ -793,7 +806,8 @@ function groundRoadOf(id: number, tags: Record<string, string>, pts: Pt[]): Road
       const lanes = num(tags.lanes);
       const width = num(tags.width) ?? (lanes && lanes >= 1 && lanes <= 10 ? Math.max(lanes * 3.2, 3.5) : ROAD_WIDTH[hw]);
       const oneway = /^(yes|true|1|-1|reversible)$/.test(tags.oneway ?? "") || tags.junction === "roundabout" || hw === "motorway";
-      return named({ id, cls: "road", width: Math.min(Math.max(width, 2.5), 40), pts, hw, ...(oneway ? { oneway } : {}) }, tags.name);
+      const kmh = limitOf(tags.maxspeed);
+      return named({ id, cls: "road", width: Math.min(Math.max(width, 2.5), 40), pts, hw, ...(oneway ? { oneway } : {}), ...(kmh ? { kmh } : {}) }, tags.name);
     }
     if (hw in PATH_WIDTH) return named({ id, cls: "path", width: PATH_WIDTH[hw], pts }, tags.name);
     return null;

@@ -49,6 +49,7 @@ struct FEarthOrder
 	bool bOnward = false; // goto: the next leg of the drive already under way
 	bool bLeft = false;   // goto: the country drives on the left (which side of Path the kerb is)
 	double W = 0.0;       // goto: the width of the narrowest road on Path, in metres; 0 when the server does not say
+	TArray<double> V;     // goto: how fast the road is driven at each point of Path, in km/h; empty when the server does not say
 };
 
 /** A taxi on its way to whoever called it, or waiting for them (docs/PROTOCOL.md, "Taxis"). */

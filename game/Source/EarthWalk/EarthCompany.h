@@ -98,6 +98,17 @@ public:
 	/** What E and T would do just now, for the line at the foot of the screen; empty when nothing is near. */
 	const FString& GetHint() const { return Hint; }
 
+	/**
+	 * For the camera at the roadside (AEarthWalkCharacter::FilmTick): where the road of the drive under way is,
+	 * so many metres on from the car (x east, y south), and which way it runs there (radians, 0 north, clockwise).
+	 * False when nobody is being driven along a road.
+	 */
+	bool RoadAhead(double Metres, FVector2D& OutAt, double& OutYaw) const;
+	/** A drive goes a step slower (-1) or faster (1), and says so: the keys 1 and 2 while it drives, and the menu. */
+	void StepDrivePace(int32 By);
+	/** Whether another car stands or drives between two spots (metres east and south): the camera at the roadside, and the ride it watches. */
+	bool CarBetween(double Ax, double Az, double Bx, double Bz) const;
+
 	/** What a thing said, where it is (engine units), and until when the bubble shows (FPlatformTime seconds). */
 	struct FBubble
 	{
@@ -267,10 +278,19 @@ private:
 		TSharedPtr<EarthLife::FTrip> Guide;
 		TSharedPtr<EarthLife::FGiveState> Give;
 		double Along = 0.0;
+		/** How fast the road is driven at each point of Guide's way, in km/h, when the server says (the order's v). */
+		TArray<double> Kmh;
+		double Speed = 0.0;  // how fast the drive goes now, metres a second
+		double Side = 0.0;   // 0 in its lane, 1 out beside a slower car it is going by
+		double Waited = 0.0; // seconds stood at the end of a leg for the next, or where the world ahead is not built yet
 	};
 	FTrip Trip;
 	/** Makes the trip a guided car's, from the order that set it off or sent its next leg. */
-	void Driven(const FEarthOrder& Order, double Px, double Pz);
+	void Driven(const FEarthOrder& Order, const TArray<double>& Kmh, double Px, double Pz);
+	/** How fast a drive goes: so many times the road's own speed (EarthDrivePlan.h). The keys 1 and 2 change it while it drives, and the next drive goes as this one. */
+	double DrivePace = 1.0;
+	/** What the line at the foot of the screen says of the drive, while there is one. */
+	FString DriveHint;
 	bool bRemount = false;
 	uint32 RemountThing = 0;
 	FString RemountSp;

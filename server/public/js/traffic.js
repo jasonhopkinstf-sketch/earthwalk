@@ -67,6 +67,7 @@ export class Traffic {
     this.through = null;
     /** The cars and railway carriages near enough to hop on, as drawn last frame. */
     this.rideable = [];
+    this.bodies = []; // where each car drawn this frame is, for the camera at the roadside (between)
     this.states = new Map(); // car id -> { lag, yaw, tooted }
     /** The guided cars of this frame, by identity: a taxi coming for its fare, a car driving somebody (see `guide`). */
     this.guides = new Map();
@@ -207,6 +208,7 @@ export class Traffic {
     let shown = 0;
     const taken = this.riding?.hidden;
     this.rideable.length = 0;
+    this.bodies.length = 0;
     for (const car of this.parked) {
       if (taken?.has(car.id)) continue; // somebody has driven it off
       const y = this.world.groundHeight(car.x, car.z);
@@ -215,6 +217,7 @@ export class Traffic {
       life.base.compose(this.v.set(car.x, y, car.z), this.q.setFromEuler(this.euler.set(0, car.yaw, 0)), this.s.set(car.size, car.size, car.size));
       life.roll = 0;
       life.put(car.rig, car.coat, counts, null, 0, 0, t, 0);
+      this.bodies.push({ x: car.x, z: car.z });
       shown++;
     }
     // Where every car on a trip is now; the nearest are drawn, and of those on the move only so many.
@@ -304,6 +307,7 @@ export class Traffic {
       life.base.compose(this.v.set(pose.x, y + (pose.moving ? Math.abs(Math.sin(t * 9 + car.trip.id)) * 0.02 : 0), pose.y), this.q.setFromEuler(this.euler.set(0, st.yaw, 0)), this.s.set(size, size, size));
       life.roll = pose.rolled;
       life.put(car.rig, car.coat, counts, null, 0, 0, t, 0);
+      this.bodies.push({ x: pose.x, z: pose.y });
       shown++;
     }
     // ---- trains: four carriages spread along the track, the middle of the train where the timetable puts it
@@ -365,6 +369,23 @@ export class Traffic {
    * How high the rider of a car sits, metres: on the roof of the body this very car has (a van's is higher
    * than a saloon's), at the size it is drawn. Null for anything that is not a car, or has no model: the usual seat then.
    */
+  /**
+   * Whether a car stands or drives between two spots of the scene ({ x, z }): the camera at the roadside (`a`) and
+   * the ride it watches (`b`). A car counts when it is nearer than `clear` metres to the line between them, or
+   * the camera is in it; the ride's own end of the line does not count.
+   */
+  between(a, b, clear = 1.3) {
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const far = Math.hypot(dx, dz);
+    for (const c of this.bodies) {
+      if (Math.hypot(c.x - a.x, c.z - a.z) < 2.2) return true;
+      if (far < 1) continue;
+      const along = ((c.x - a.x) * dx + (c.z - a.z) * dz) / far;
+      if (along > 0 && along < far - 3.5 && Math.abs((c.x - a.x) * dz - (c.z - a.z) * dx) / far < clear) return true;
+    }
+    return false;
+  }
+
   seatOf(thing, sp) {
     if (sp !== "car" && sp !== "taxi") return null;
     const { rig, size } = (sp === "car" && this.owned?.(thing)) || looks(thing, sp);

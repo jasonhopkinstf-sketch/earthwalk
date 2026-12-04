@@ -829,6 +829,7 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 		C.Waits = 0; // 2: for something it is about to run into; 1: for a car coming the other way through a narrow stretch ahead
 		C.bJam = false;
 		C.bHidden = false;
+		C.bPassing = false;
 		if (C.bLoose)
 		{
 			// Where it is, and where it will be if it keeps straight on as it is going.
@@ -954,12 +955,52 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 		}
 		return 0;
 	};
+	/**
+	 * Whether A, a driven car that passes, is going by B just now: B is in A's lane, going the same way and
+	 * slower, and is beside A or no further ahead than A goes in PassAheadS (and a few metres).
+	 */
+	const auto Overtakes = [](const FGivingCar& A, const FGivingCar& B)
+	{
+		if (!A.bGuide || !A.bPasses || !(A.GuidePace > 0.0) || B.bHidden || A.Box.Fx * B.Box.Fx + A.Box.Fy * B.Box.Fy <= 0.7)
+		{
+			return false;
+		}
+		const double On = (B.Box.X - A.Box.X) * A.Box.Fx + (B.Box.Y - A.Box.Y) * A.Box.Fy;
+		if (On < -(CarLong + 1.5) || On > A.GuidePace * PassAheadS + PassAheadM)
+		{
+			return false;
+		}
+		if (FMath::Abs((B.Box.X - A.Pose.X) * -A.Box.Fy + (B.Box.Y - A.Pose.Y) * A.Box.Fx) > PassLaneM)
+		{
+			return false;
+		}
+		const double Theirs = B.bAhead[0] ? std::hypot(B.Ahead[0].X - B.Box.X, B.Ahead[0].Y - B.Box.Y) / LookS[0] : 0.0;
+		return Theirs < A.GuidePace * 0.9;
+	};
 	for (int32 i = 0; i < Cars.Num(); ++i)
 	{
 		FGivingCar& A = Cars[i];
 		for (int32 j = i + 1; j < Cars.Num(); ++j)
 		{
 			FGivingCar& B = Cars[j];
+			// (A car a driven one is going by is not waited for, standing or moving; nor does it wait for the one going by.)
+			if (!A.bHidden && !B.bHidden && ((A.bGuide && A.bPasses) || (B.bGuide && B.bPasses)))
+			{
+				const double Px = B.Box.X - A.Box.X, Py = B.Box.Y - A.Box.Y;
+				if (Px * Px + Py * Py <= 150.0 * 150.0)
+				{
+					if (Overtakes(A, B))
+					{
+						A.bPassing = true;
+						continue;
+					}
+					if (Overtakes(B, A))
+					{
+						B.bPassing = true;
+						continue;
+					}
+				}
+			}
 			if (!A.bGoing || !B.bGoing)
 			{
 				continue; // (a car at rest at the kerb is steered round, not waited for)
@@ -1132,6 +1173,7 @@ void EarthLife::GiveWay(TArray<FGivingCar>& Cars, double T, double Dt, TFunction
 		St.Tight = FMath::Min(1.0, FMath::Max(0.0, St.Tight + (T < St.Ghost ? Dt : -Dt) * 1.2));
 		St.bBlocked = bBlocked;
 		St.bByCar = bByCar;
+		St.bPass = C.bPassing;
 	}
 	if (OutRests)
 	{

@@ -942,6 +942,21 @@ namespace
 				}
 			}
 		}
+		// (v: how fast the road is driven at each point of the way. One for every point, or it says nothing.)
+		const TArray<TSharedPtr<FJsonValue>>* Speeds = nullptr;
+		if (Json.TryGetArrayField(TEXT("v"), Speeds) && Speeds->Num() == Out.Path.Num())
+		{
+			for (const TSharedPtr<FJsonValue>& Speed : *Speeds)
+			{
+				double Kmh = 0.0;
+				if (!Speed.IsValid() || !Speed->TryGetNumber(Kmh) || !FMath::IsFinite(Kmh) || Kmh <= 0.0)
+				{
+					Out.V.Reset();
+					break;
+				}
+				Out.V.Add(Kmh);
+			}
+		}
 		return true;
 	}
 

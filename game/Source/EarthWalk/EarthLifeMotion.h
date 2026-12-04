@@ -270,6 +270,14 @@ namespace EarthLife
 	constexpr int32 NumNear = 7;
 	constexpr int32 NumLooks = 14;
 	/**
+	 * A driven car that passes (FGivingCar::bPasses) does not wait behind a slower car going its way: it goes by
+	 * it. It looks this many seconds of its own going ahead, and so many metres more; and a car is in its lane
+	 * when it is no further to the side of it than this.
+	 */
+	constexpr double PassAheadS = 2.5;
+	constexpr double PassAheadM = 10.0;
+	constexpr double PassLaneM = 2.4;
+	/**
 	 * Two cars that have waited for each other this long are let through each other, so nothing stands for ever.
 	 * The one that is out round a car at the kerb goes first, and for GhostS it waits for no car; the one drawn in
 	 * at its own kerb stays there KerbStuckS longer, so that where there is just room the first squeezes by it.
@@ -291,6 +299,7 @@ namespace EarthLife
 		double Ghost = 0.0; // until this time it waits for no car: the way out of a jam
 		bool bBlocked = false;
 		bool bByCar = false;
+		bool bPass = false; // a driven car that passes: it is going by a slower car in its lane just now, and steers out for it
 	};
 	/**
 	 * A car taking part in giving way. One on its timetable has its Trip and its St. A guided car (bGuide) has the
@@ -307,6 +316,7 @@ namespace EarthLife
 		bool bGuide = false;
 		double Along = 0.0;
 		double GuidePace = 0.0;
+		bool bPasses = false; // a guided car that goes by a slower car in its lane, and does not wait behind it
 		bool bAt = false;
 		double AtX = 0.0;
 		double AtY = 0.0;
@@ -325,6 +335,7 @@ namespace EarthLife
 		int32 Rank = 0;
 		int32 Waits = 0;
 		bool bJam = false;
+		bool bPassing = false; // (worked out: it is going by a car just now)
 	};
 	/**
 	 * One moment of giving way, for the cars a game has (giveWay of trafficmotion.js). Afterwards each has its

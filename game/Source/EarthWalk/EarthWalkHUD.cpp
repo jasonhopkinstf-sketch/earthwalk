@@ -3042,7 +3042,15 @@ void AEarthWalkHUD::MenuAction(const FString& Id)
 		const FString Name = Me ? Me->NextRideView() : FString();
 		AddLine(Name.IsEmpty() ? TEXT("V looks down from above while you are riding something, or being carried: hop on first (E).")
 			: Me->GetRideView() == 0 ? TEXT("Back in your seat.")
+			: Name == TEXT("from the roadside") ? TEXT("Looking from the roadside: the camera stands by the road ahead and watches you go by, shot after shot. V moves on.")
 			: *FString::Printf(TEXT("Looking %s. Hold the mouse button and move it to swing the camera, the wheel brings it nearer or further, and V moves on."), *Name), NoticeColor);
+	}
+	else if (Id == TEXT("slower") || Id == TEXT("faster"))
+	{
+		if (UEarthCompany* Driven = Company())
+		{
+			Driven->StepDrivePace(Id == TEXT("faster") ? 1 : -1);
+		}
 	}
 	else if (Id == TEXT("look"))
 	{

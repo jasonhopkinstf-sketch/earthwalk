@@ -58,9 +58,67 @@ const isLane = (hw: string | undefined): boolean => hw === "service" || hw === "
 
 /**
  * `widths`: how wide the road is at each point of `path`, in metres (for keeping to a lane; not sent to anybody).
+ * `speeds`: how fast a car takes each point of `path`, in kilometres an hour (roadSpeeds).
  * `more`: this is a leg of a long drive: it ends on the way to the place, not at it.
  */
-export interface Route { path: [number, number][]; metres: number; widths?: number[]; more?: boolean }
+export interface Route { path: [number, number][]; metres: number; widths?: number[]; speeds?: number[]; more?: boolean }
+
+/**
+ * How fast a road is driven where the map posts no limit, in kilometres an hour: in a built-up place, and
+ * out in the country. (The limits of New Zealand, near enough, which are much like anybody's.)
+ */
+const ROAD_KMH: Record<string, [number, number]> = {
+  motorway: [100, 100], motorway_link: [70, 80], trunk: [70, 100], trunk_link: [50, 70], primary: [60, 100], primary_link: [50, 60],
+  secondary: [50, 90], secondary_link: [40, 60], tertiary: [50, 80], tertiary_link: [40, 50], unclassified: [50, 70], residential: [40, 60],
+  road: [40, 60], busway: [40, 60], living_street: [15, 15], service: [15, 20], pedestrian: [10, 10],
+};
+/** A data tile with this many buildings in it is a built-up place. */
+const TOWN_BUILDINGS = 150;
+/** The speed of a road with no limit posted on it: by its kind, and by whether it runs through a built-up place. */
+export const roadKmh = (hw: string | undefined, town: boolean): number => (ROAD_KMH[hw ?? ""] ?? [30, 40])[town ? 0 : 1];
+/**
+ * A bend is measured between the stretch this long before a point and the stretch as long after it, and is
+ * taken no faster than a passenger would thank the driver for (so many metres a second squared sideways), and
+ * never slower than BEND_LEAST. A car brakes and pulls away at so many metres a second squared, and comes to
+ * the end of its drive at END_KMH.
+ */
+const BEND_M = 24;
+const BEND_GRIP = 2.5;
+const BEND_LEAST = 12 / 3.6;
+const BRAKE = 2.5;
+const PULL = 1.5;
+const END_KMH = 10;
+
+/**
+ * How fast a car takes each point of a way, in whole kilometres an hour: the road's own speed there
+ * (`limits`), less through a bend, and less again before a bend or a slower road, since a car brakes in time
+ * and takes a while to get back up to speed. `stops`: the way ends where the car is going (not at the end of
+ * a leg, where it drives straight on), so it slows down to arrive.
+ */
+export function roadSpeeds(path: [number, number][], limits: number[], stops: boolean): number[] {
+  const n = path.length;
+  if (n === 0) return [];
+  const mLon = 111_320 * Math.cos((path[0][0] * Math.PI) / 180);
+  const x = path.map(([, lon]) => (lon - path[0][1]) * mLon), y = path.map(([lat]) => (lat - path[0][0]) * 111_320);
+  const d = [0];
+  for (let i = 1; i < n; i++) d.push(d[i - 1] + Math.hypot(x[i] - x[i - 1], y[i] - y[i - 1]));
+  const v = path.map((_, i) => (limits[i] ?? 40) / 3.6);
+  for (let i = 1; i < n - 1; i++) {
+    let a = i - 1, b = i + 1;
+    while (a > 0 && d[i] - d[a] < BEND_M) a--;
+    while (b < n - 1 && d[b] - d[i] < BEND_M) b++;
+    const ax = x[i] - x[a], ay = y[i] - y[a], bx = x[b] - x[i], by = y[b] - y[i];
+    const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    if (la < 1 || lb < 1) continue;
+    const turn = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
+    if (turn < 0.02) continue;
+    v[i] = Math.min(v[i], Math.max(BEND_LEAST, Math.sqrt((BEND_GRIP * (la + lb)) / 2 / turn)));
+  }
+  if (stops) v[n - 1] = Math.min(v[n - 1], END_KMH / 3.6);
+  for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * BRAKE * (d[i + 1] - d[i])));
+  for (let i = 1; i < n; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * PULL * (d[i] - d[i - 1])));
+  return v.map((s) => Math.max(5, Math.round(s * 3.6)));
+}
 
 /** A car keeps this far from the kerb at the least, and a lane is never wider than this from the middle of the road. */
 const KERB_CLEAR_M = 0.95;
@@ -187,7 +245,7 @@ export async function planRoute(
   // told apart by where they are, so the pieces join up.
   const ids = new Map<string, number>();
   const xs: number[] = [], ys: number[] = [];
-  const next: [number, number, number][][] = []; // node -> [neighbour, metres as the route counts them, the road's width]
+  const next: [number, number, number, number][][] = []; // node -> [neighbour, metres as the route counts them, the road's width, its speed in km/h]
   const street: boolean[] = []; // node -> a proper street runs through it
   const main: boolean[] = []; // node -> a main road does
   const node = (x: number, y: number): number => {
@@ -198,6 +256,7 @@ export async function planRoute(
   };
   const seen = new Set<number>();
   for (const f of await Promise.all(tiles)) {
+    const town = (f.buildings?.length ?? 0) >= TOWN_BUILDINGS;
     // (Tunnels are kept apart from the other roads, and are roads like any other to a car.)
     for (const road of [...f.roads, ...(f.tunnels ?? [])]) {
       // Every street counts, pedestrian ones too: an old town centre is otherwise cut off from the rest.
@@ -210,8 +269,9 @@ export async function planRoute(
         if (isMain(road.hw)) main[a] = main[b] = true;
         const m = Math.hypot(xs[b] - xs[a], ys[b] - ys[a]) * S * (lane ? LANE_COST : 1);
         if (a === b || m === 0) continue;
-        next[a].push([b, m, road.width]);
-        next[b].push([a, m, road.width]);
+        const kmh = road.kmh ?? roadKmh(road.hw, town);
+        next[a].push([b, m, road.width, kmh]);
+        next[b].push([a, m, road.width, kmh]);
       }
     }
   }
@@ -311,14 +371,15 @@ export async function planRoute(
   // A point every 8 m or so along the way, so a client can follow it without knowing the roads.
   const path: [number, number][] = [];
   const widths: number[] = [];
-  /** The road between two neighbours on the way: the one the route counted, the cheapest. */
-  const widthOf = (a: number, b: number): number => {
-    let best = 6, least = Infinity;
-    for (const [m, len, w] of next[a]) if (m === b && len < least) { least = len; best = w; }
+  const limits: number[] = [];
+  /** The road between two neighbours on the way: the one the route counted, the cheapest. Its width, and its speed. */
+  const roadOf = (a: number, b: number): [number, number] => {
+    let best: [number, number] = [6, 40], least = Infinity;
+    for (const [m, len, w, kmh] of next[a]) if (m === b && len < least) { least = len; best = [w, kmh]; }
     return best;
   };
-  let wide = nodes.length > 1 ? widthOf(nodes[0], nodes[1]) : 6;
-  const add = (x: number, y: number): void => { path.push([+yToLat(y).toFixed(6), +xToLon(x).toFixed(6)]); widths.push(wide); };
+  let [wide, fast] = nodes.length > 1 ? roadOf(nodes[0], nodes[1]) : [6, 40];
+  const add = (x: number, y: number): void => { path.push([+yToLat(y).toFixed(6), +xToLon(x).toFixed(6)]); widths.push(wide); limits.push(fast); };
   add(xs[nodes[0]], ys[nodes[0]]);
   let metres = 0;
   for (let i = 1; i < nodes.length; i++) metres += Math.hypot(xs[nodes[i]] - xs[nodes[i - 1]], ys[nodes[i]] - ys[nodes[i - 1]]) * S;
@@ -326,10 +387,10 @@ export async function planRoute(
   for (let i = 1; i < nodes.length; i++) {
     const ax = xs[nodes[i - 1]], ay = ys[nodes[i - 1]], bx = xs[nodes[i]], by = ys[nodes[i]];
     const steps = Math.max(1, Math.round((Math.hypot(bx - ax, by - ay) * S) / spacing));
-    wide = widthOf(nodes[i - 1], nodes[i]);
+    [wide, fast] = roadOf(nodes[i - 1], nodes[i]);
     for (let k = 1; k <= steps; k++) add(ax + ((bx - ax) * k) / steps, ay + ((by - ay) * k) / steps);
   }
-  return { path, metres: Math.round(metres), widths, ...(leg ? { more: true } : {}) };
+  return { path, metres: Math.round(metres), widths, speeds: roadSpeeds(path, limits, !leg), ...(leg ? { more: true } : {}) };
 }
 
 /**

@@ -371,12 +371,20 @@ wall or within a step of a doorway, so nobody can be shut in. Ten things can be 
 there are five more to buy: a potted palm, a standing lamp, a beanbag, a toy box and a bookcase
 (`spotIn`, `turnedIn` and `standing` in `server/src/interior.ts`; `placed` in a house's `decor`).
 
-The view from above (both games; `HoverTick` in `EarthWalkCharacter.cpp` is the Windows one, and `-EWRideView=1` or `2` goes to it by itself once the player is on something): riding anything, or being carried by a train, a taxi or a
+The view from above (both games; `HoverTick` in `EarthWalkCharacter.cpp` is the Windows one, and `-EWRideView=1`, `2` or `3` goes to a view by itself once the player is on something): riding anything, or being carried by a train, a taxi or a
 friend, V moves from your seat to a camera hovering above and behind, then to one high up over the
-rooftops, then back. The mouse swings it round and the wheel brings it nearer or further. Being taken
+rooftops, then to one at the roadside (below), then back. From above the mouse swings it round and the wheel brings it nearer or further. Being taken
 along, it follows the way the ride is going and circles slowly until the mouse is touched; steering, it
 stays behind. Where a building is in the way it looks from steeper (`hover` in
 `server/public/js/player.js`). Nothing is sent to the server.
+
+The view from the roadside (both games; `film` in `player.js`, `FilmTick` in `EarthWalkCharacter.cpp`): a camera
+stands beside the road ahead and watches the ride come, go by and drive off, then the next shot: at the
+kerb, alongside, from a crane, leading, from the far side, from over and behind; a long lens for the
+standing ones. A shot is cut when a house or another car hides the ride, on a bridge the camera stands
+as high as the deck, and in a tunnel it follows close behind. The shots and their numbers are in
+`server/public/js/driveplan.js` and `game/Source/EarthWalk/EarthDrivePlan.h`, kept alike by
+`server/test/drive.test.ts`. `-EWFilmLog` writes each shot to the log as it begins.
 
 Driving: a car, a taxi or a tractor is driven, not ridden. W and S are the
 pedals, A and D steer, Space is the handbrake, and the view moves to behind the car, where the
@@ -404,6 +412,13 @@ four parts about somebody it once drove, then remarks. Friends can share it.
 It waits on the nearest proper street, not up a driveway (the little map shows where), and a car
 being driven somewhere that meets something in its way is set down ten metres farther along its
 road (Windows; `-EWTripLog` writes the trip to the log each second, `-EWTripHop` holds it up once).
+How fast it drives: the road's own speed (the server sends one for each point of the way: the posted
+limit or the usual for that kind of road, less through bends; docs/PROTOCOL.md, "Doing as asked") times
+a pace the rider sets with 1 and 2 as it goes, from a quarter to eight times (`driveplan.js`,
+`EarthDrivePlan.h`). A long drive comes a leg at a time and the car drives through from one to the next.
+It overtakes slower cars, eases off as it nears the edge of the world built so far and waits there for it
+(up to 45 seconds, then the rest in one jump). `-EWDrivePace=<times>` sets the pace from the start, and
+`-EWTripLog` also writes the road's speed, the car's and the pace every two seconds.
 Bridges and tunnels in the Windows game: cars and trains are drawn at the terrain's height plus the
 `lift` of their trip, anything that stands beside the player (a companion, a taxi, a called car, a
 friend's mount) stands on the floor there (`UEarthCompany::GroundFor`: a trace down from 1.2 m above

@@ -462,6 +462,13 @@ const LOOKS = [...AHEAD_S, ...FAR_S];
  * at its own kerb stays there KERB_STUCK_S longer, so that where there is just room the first squeezes by it.
  */
 export const STUCK_S = 8;
+/**
+ * A driven car that passes goes by a slower car in its lane from this many seconds (and metres) behind it, and
+ * a car is in its lane when it is no further to the side of it than this.
+ */
+export const PASS_AHEAD_S = 2.5;
+export const PASS_AHEAD_M = 10;
+export const PASS_LANE_M = 2.4;
 export const KERB_STUCK_S = 7;
 export const GHOST_S = 8;
 /** The longest a car falls behind its timetable before it stops waiting for anything. */
@@ -505,10 +512,11 @@ function restsAt(trip, pose) {
  * it is now, lag and all.
  *
  * Two other kinds of car take part beside those on their timetables:
- * - a guided car, { trip, st, guide: { along, pace, at? } }: `trip` from guideTrip, `along` how many metres down
- *   its way it is, `pace` how fast it goes when nothing holds it (metres a second), and `at`, { x, y, yaw },
- *   where it really is when that is not quite where its way has it. It waits as the others do: its `st.lag` and
- *   `st.rate` say so, and whoever moves it holds it back by them.
+ * - a guided car, { trip, st, guide: { along, pace, at?, passes? } }: `trip` from guideTrip, `along` how many
+ *   metres down its way it is, `pace` how fast it goes when nothing holds it (metres a second), and `at`,
+ *   { x, y, yaw }, where it really is when that is not quite where its way has it. It waits as the others do: its
+ *   `st.lag` and `st.rate` say so, and whoever moves it holds it back by them. `passes`: it does not wait behind
+ *   a slower car going its way; it goes by it, and `st.pass` tells whoever moves it to steer it out meanwhile.
  * - a loose car, { trip: { id }, st, loose: { x, y, yaw, speed } }: one somebody drives with their own hands, or
  *   has left standing. Nobody here can make it wait, so the others wait for it.
  * @param {{ trip: object, st: object, pose?: object }[]} cars
@@ -542,6 +550,7 @@ export function giveWay(cars, t, dt, how = {}) {
     c.waits = 0; // 2: for something it is about to run into; 1: for a car coming the other way through a narrow stretch ahead
     c.jam = false;
     c.hidden = false;
+    c.passing = false;
     if (c.loose) {
       // Where it is, and where it will be if it keeps straight on as it is going.
       const l = c.loose;
@@ -611,10 +620,31 @@ export function giveWay(cars, t, dt, how = {}) {
     }
     return 0;
   };
+  /**
+   * Whether `a`, a driven car that passes, is going by `b` just now: b is in a's lane, going the same way and
+   * slower, and is beside a or no further ahead than a goes in PASS_AHEAD_S (and a few metres).
+   */
+  const overtakes = (a, b) => {
+    const g = a.guide;
+    if (!g?.passes || !(g.pace > 0) || b.hidden || a.box.fx * b.box.fx + a.box.fy * b.box.fy <= 0.7) return false;
+    const on = (b.box.x - a.box.x) * a.box.fx + (b.box.y - a.box.y) * a.box.fy;
+    if (on < -(CAR_LONG + 1.5) || on > g.pace * PASS_AHEAD_S + PASS_AHEAD_M) return false;
+    if (Math.abs((b.box.x - a.pose.x) * -a.box.fy + (b.box.y - a.pose.y) * a.box.fx) > PASS_LANE_M) return false;
+    const next = b.ahead[0];
+    return (next ? Math.hypot(next.x - b.box.x, next.y - b.box.y) / LOOKS[0] : 0) < g.pace * 0.9;
+  };
   for (let i = 0; i < cars.length; i++) {
     const a = cars[i];
     for (let j = i + 1; j < cars.length; j++) {
       const b = cars[j];
+      // (A car a driven one is going by is not waited for, standing or moving; nor does it wait for the one going by.)
+      if (!a.hidden && !b.hidden && (a.guide?.passes || b.guide?.passes)) {
+        const rx = b.box.x - a.box.x, ry = b.box.y - a.box.y;
+        if (rx * rx + ry * ry <= 150 * 150) {
+          if (overtakes(a, b)) { a.passing = true; continue; }
+          if (overtakes(b, a)) { b.passing = true; continue; }
+        }
+      }
       if (!a.going || !b.going) continue; // (a car at rest at the kerb is steered round, not waited for)
       if (a.loose && b.loose) continue;
       if (a.hidden && b.hidden) {
@@ -706,6 +736,7 @@ export function giveWay(cars, t, dt, how = {}) {
     st.tight = Math.min(1, Math.max(0, st.tight + (t < st.ghost ? dt : -dt) * 1.2));
     st.blocked = blocked;
     st.byCar = byCar;
+    st.pass = c.passing;
   }
   return { hold };
 }

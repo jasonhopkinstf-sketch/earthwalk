@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { newFigureState, restPose, stepFigure } from "./figuremotion.js";
 import { makeHat } from "./hats.js";
 import { paint } from "./look.js";
+import { keepSize } from "./lens.js";
 
 export const ANIMALS = [
   { id: "fox", label: "Fox", emoji: "🦊", body: 0xd9682b, belly: 0xf4ede2, ears: "pointed", tail: "bushy" },
@@ -186,6 +187,7 @@ function nameLabel(text) {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, sizeAttenuation: false, depthTest: false, transparent: true }));
   const h = 0.035;
   sprite.scale.set((h * canvas.width) / canvas.height, h, 1);
+  keepSize(sprite);
   sprite.renderOrder = 10;
   sprite.layers.set(1); // not on the little map (minimap.js, NOT_ON_MAP)
   return sprite;

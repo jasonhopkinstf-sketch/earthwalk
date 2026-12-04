@@ -1,4 +1,5 @@
 #include "EarthCompany.h"
+#include "EarthDrivePlan.h"
 #include "EarthInside.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -710,7 +711,14 @@ void UEarthCompany::RidingFrame(double Dt, double T)
 	if (Mine.bOn && Mine.Seat == 0 && Mine.Sp != TEXT("train"))
 	{
 		// My own mount stands on whatever I stand on: the road, a bridge, the field.
-		const FVector Feet = Me->FeetLocation();
+		FVector Feet = Me->FeetLocation();
+		if (Trip.bOn && Trip.Guide.IsValid())
+		{
+			// (This is worked out before the player moves this frame. Driven fast, the car would be drawn a frame
+			// behind its rider: at 200 km/h a car's length. So it is put where the player is about to be.)
+			const FVector Going = Me->GetVelocity();
+			Feet += FVector(Going.X, Going.Y, 0.0) * Dt;
+		}
 		const double Yaw = Me->FacingYaw();
 		Ridden(TEXT("me"), Mine.Thing, Mine.Sp, Feet.Y / 100.0, -Feet.X / 100.0, Feet.Z / 100.0, (-Yaw * UE_DOUBLE_PI) / 180.0, Dt);
 		if (Me->IsDriving() && Mounts.Num() > 0)
@@ -1252,12 +1260,25 @@ void UEarthCompany::SetOff(const FEarthOrder& Order)
 		{
 			return;
 		}
-		Trip.Path.Reset();
+		// It comes while the car is still some way from the end of the leg it is on (the server sends it from 400 m
+		// off): so it is added to what is left of that one, and the car drives to the end of its road and on. Taken
+		// by itself, the car would make straight for where the new leg begins, across whatever lies between.
+		TArray<FVector2D> Next;
 		for (const FVector2D& Point : Order.Path)
 		{
 			double X = 0.0, Z = 0.0;
 			GeoToScene(Point.X, Point.Y, X, Z);
-			Trip.Path.Add(FVector2D(X, Z));
+			Next.Add(FVector2D(X, Z));
+		}
+		TArray<double> Kmh = Trip.Kmh;
+		if (Trip.Guide.IsValid())
+		{
+			EarthDrive::JoinLegs(Trip.Path, Kmh, Next, Order.V.Num() == Next.Num() ? Order.V : TArray<double>(), Px, Pz);
+		}
+		else
+		{
+			Trip.Path = Next;
+			Kmh.Reset();
 		}
 		Trip.I = 0;
 		for (int32 K = 1; K < Trip.Path.Num(); ++K)
@@ -1271,9 +1292,10 @@ void UEarthCompany::SetOff(const FEarthOrder& Order)
 		Trip.bHasBest = false;
 		Trip.Held = 0.0;
 		Trip.Hops = 0;
+		Trip.Waited = 0.0;
 		if (Trip.Guide.IsValid())
 		{
-			Driven(Order, Px, Pz);
+			Driven(Order, Kmh, Px, Pz);
 		}
 		UE_LOG(LogTemp, Display, TEXT("EarthWalk: trip: the next leg to %s, %d points%s"), *Trip.Name, Trip.Path.Num(), Trip.bMore ? TEXT(", and more to come") : TEXT(", the last"));
 		return;
@@ -1312,9 +1334,18 @@ void UEarthCompany::SetOff(const FEarthOrder& Order)
 		}
 		if (bByRoad && MineMount->Top > 0.0)
 		{
-			Driven(Order, Px, Pz);
+			// -EWDrivePace=<times the road's speed>: the pace of the drive from its start, for tests.
+			static const float TestPace = []() { float Value = 0.f; FParse::Value(FCommandLine::Get(), TEXT("-EWDrivePace="), Value); return Value; }();
+			if (TestPace > 0.f)
+			{
+				DrivePace = EarthDrive::PaceStep(TestPace, 0);
+			}
+			Trip.Speed = Me->GetVelocity().Size2D() / 100.0;
+			Driven(Order, Order.V, Px, Pz);
 		}
-		Notice(FString::Printf(TEXT("%s to %s. Steer (WASD) to take over."), bByRoad ? TEXT("Driving") : TEXT("Riding"), *Order.Name));
+		Notice(Trip.Guide.IsValid()
+			? FString::Printf(TEXT("Driving to %s%s%s. 1 and 2 make it slower and faster, V changes the view, and W, A, S or D takes the wheel."), *Order.Name, DrivePace != 1.0 ? TEXT(", ") : TEXT(""), DrivePace != 1.0 ? EarthDrive::PaceName(DrivePace) : TEXT(""))
+			: FString::Printf(TEXT("%s to %s. Steer (WASD) to take over."), bByRoad ? TEXT("Driving") : TEXT("Riding"), *Order.Name));
 	}
 	else
 	{
@@ -1329,7 +1360,7 @@ void UEarthCompany::SetOff(const FEarthOrder& Order)
 	}
 }
 
-void UEarthCompany::Driven(const FEarthOrder& Order, double Px, double Pz)
+void UEarthCompany::Driven(const FEarthOrder& Order, const TArray<double>& Kmh, double Px, double Pz)
 {
 	Trip.Guide = MakeShared<EarthLife::FTrip>(EarthLife::GuideTrip(Order.Thing, Order.bLeft, Trip.Path, Order.W > 0.0 ? Order.W : 0.0));
 	Trip.Along = EarthLife::AlongOf(*Trip.Guide, Px, Pz).Along;
@@ -1337,6 +1368,81 @@ void UEarthCompany::Driven(const FEarthOrder& Order, double Px, double Pz)
 	{
 		Trip.Give = MakeShared<EarthLife::FGiveState>();
 	}
+	// (How fast the road is driven at each point of the way, when the server says: one for every point, or none.)
+	if (Kmh.Num() == Trip.Guide->N)
+	{
+		Trip.Kmh = Kmh;
+	}
+	else
+	{
+		Trip.Kmh.Reset();
+	}
+}
+
+void UEarthCompany::StepDrivePace(int32 By)
+{
+	const double Was = DrivePace;
+	DrivePace = EarthDrive::PaceStep(DrivePace, By);
+	const bool bDriven = Trip.bOn && Trip.Guide.IsValid();
+	Notice(DrivePace == Was ? FString::Printf(TEXT("The drive already goes %s."), EarthDrive::PaceName(DrivePace))
+		: FString::Printf(TEXT("Driving %s%s."), EarthDrive::PaceName(DrivePace), bDriven ? TEXT("") : TEXT(", the next time something drives you")));
+}
+
+bool UEarthCompany::RoadAhead(double Metres, FVector2D& OutAt, double& OutYaw) const
+{
+	const AEarthLife* Life = World.IsValid() ? World->GetLife() : nullptr;
+	if (!Trip.bOn || !Trip.Guide.IsValid() || !Life)
+	{
+		return false;
+	}
+	const auto Hold = [Life](uint64 Key) { return Life->Hold(Key); };
+	const EarthLife::FTripPose On = EarthLife::GuidePose(*Trip.Guide, FMath::Min(Trip.Guide->Length, Trip.Along + Metres), Hold);
+	OutAt = FVector2D(On.X, On.Y);
+	OutYaw = FMath::DegreesToRadians(On.Yaw);
+	return true;
+}
+
+bool UEarthCompany::CarBetween(double Ax, double Az, double Bx, double Bz) const
+{
+	const AEarthLife* Life = World.IsValid() ? World->GetLife() : nullptr;
+	const double Dx = Bx - Ax, Dz = Bz - Az;
+	const double Far = std::hypot(Dx, Dz);
+	// (A car counts when it is near the line between the two, or the first spot is in it; the far end of the line, the ride's own, does not.)
+	const auto InWay = [&](const FEarthThing& Car)
+	{
+		if ((Car.Sp != TEXT("car") && Car.Sp != TEXT("taxi")) || (Mine.bOn && Car.Thing == Mine.Thing))
+		{
+			return false;
+		}
+		if (std::hypot(Car.X - Ax, Car.Z - Az) < 2.2)
+		{
+			return true;
+		}
+		if (Far < 1.0)
+		{
+			return false;
+		}
+		const double Along = ((Car.X - Ax) * Dx + (Car.Z - Az) * Dz) / Far;
+		return Along > 0.0 && Along < Far - 3.5 && FMath::Abs((Car.X - Ax) * Dz - (Car.Z - Az) * Dx) / Far < 1.3;
+	};
+	if (Life)
+	{
+		for (const FEarthThing& Car : Life->GetRideable())
+		{
+			if (InWay(Car))
+			{
+				return true;
+			}
+		}
+	}
+	for (const FEarthThing& Car : Mounts)
+	{
+		if (InWay(Car))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 /** Steers the player along the way when they are being taken somewhere. */
@@ -1350,6 +1456,7 @@ void UEarthCompany::Steer(double Dt)
 		return;
 	}
 	Me->ClearAutopilot();
+	DriveHint.Reset();
 	APlayerController* PC = Cast<APlayerController>(Me->GetController());
 	if (bRemount && !Me->IsWaitingForGround())
 	{
@@ -1409,7 +1516,31 @@ void UEarthCompany::Steer(double Dt)
 	}
 	const FVector2D Ahead = Trip.Path[Trip.I];
 	const double Short = bGuided ? Trip.Guide->Length - Trip.Along + OffWay : (Trip.Path.Num() - Trip.I) * 1000.0 + std::hypot(Ahead.X - Px, Ahead.Y - Pz);
-	const bool bWaiting = bGuided && Trip.Give->Rate > 0.3;
+	// Standing at the end of a leg for the next, or where the world ahead is not built yet (a fast drive outruns
+	// them both): that is waiting, not being held up, and it may go on a good while longer.
+	const bool bLegEnd = Trip.bMore && (bGuided ? Trip.Guide->Length - Trip.Along < DrivenEndM : Trip.I == Trip.Path.Num() - 1 && std::hypot(Ahead.X - Px, Ahead.Y - Pz) < ArrivedM);
+	const auto Hold = [Life](uint64 Key) { return Life ? Life->Hold(Key) : 0.0; };
+	// Edge is how far ahead the world is known to be built: the car eases off as that shrinks (EarthDrive::EdgeSpeed),
+	// and within EarthDrive::EdgeStopM of it, waits.
+	double Edge = EarthDrive::EdgeNone;
+	if (bGuided)
+	{
+		// (Looked at all the way from the car to as far as it looks: the pieces of the world do not come in the
+		// order of the road, and a corner of one not yet built stops the car as surely as the edge of them all.)
+		const double Reach = FMath::Max(EarthDrive::EdgeStopM, Trip.Speed * EarthDrive::EdgeLookS);
+		for (int32 K = 1; K <= EarthDrive::UnbuiltLooks && Edge >= EarthDrive::EdgeNone; ++K)
+		{
+			const EarthLife::FTripPose On = EarthLife::GuidePose(*Trip.Guide, FMath::Min(Trip.Guide->Length, Trip.Along + (Reach * K) / EarthDrive::UnbuiltLooks), Hold);
+			double GroundThere = 0.0;
+			if (!World->TerrainHeightAt(On.X, On.Y, GroundThere))
+			{
+				Edge = (Reach * (K - 1)) / EarthDrive::UnbuiltLooks;
+			}
+		}
+	}
+	const bool bUnbuilt = Edge <= EarthDrive::EdgeStopM;
+	Trip.Waited = bGuided && (bLegEnd || bUnbuilt) ? Trip.Waited + Dt : 0.0;
+	const bool bWaiting = bGuided && (Trip.Give->Rate > 0.3 || bLegEnd || bUnbuilt);
 	if (!Trip.bHasBest || Short < Trip.Best - 1.5 || bWaiting)
 	{
 		Trip.Best = Trip.bHasBest ? FMath::Min(Short, Trip.Best) : Short;
@@ -1439,8 +1570,6 @@ void UEarthCompany::Steer(double Dt)
 	{
 		Trip.Held = 2.0;
 	}
-	// (Standing at the end of a leg of a long drive, the next not yet come: that is a wait, and nothing is in the way.)
-	const bool bLegEnd = Trip.bMore && (bGuided ? Trip.Guide->Length - Trip.Along < DrivenEndM : Trip.I == Trip.Path.Num() - 1 && std::hypot(Ahead.X - Px, Ahead.Y - Pz) < ArrivedM);
 	if (Trip.Held > 1.5 && Trip.Path.Num() > 1 && Trip.Hops < 12 && !bLegEnd)
 	{
 		int32 J = Trip.I;
@@ -1462,7 +1591,7 @@ void UEarthCompany::Steer(double Dt)
 			return;
 		}
 	}
-	if (Trip.Held > 5.0)
+	if (Trip.Held > 5.0 || Trip.Waited > EarthDrive::WaitS)
 	{
 		const FTrip Was = Trip;
 		Trip.bOn = false;
@@ -1479,9 +1608,23 @@ void UEarthCompany::Steer(double Dt)
 		const EarthLife::FTrip& Way = *Trip.Guide;
 		EarthLife::FGiveState& Give = *Trip.Give;
 		const double ToGo = Way.Length - Trip.Along;
-		if (Trip.bMore && ToGo < DrivenEndM)
+		// The keys 1 and 2: a step slower, a step faster.
+		if (PC && Me->KeysFree())
 		{
-			return; // the end of a leg: here it waits for the next, and after five seconds goes the quick way
+			const int32 By = (PC->WasInputKeyJustPressed(EKeys::Two) ? 1 : 0) - (PC->WasInputKeyJustPressed(EKeys::One) ? 1 : 0);
+			if (By != 0)
+			{
+				StepDrivePace(By);
+			}
+		}
+		// (The end of a leg of a long drive, and the next has not come; or the world ahead is not built yet: it
+		// waits here, and after EarthDrive::WaitS goes the quick way.)
+		if (bLegEnd || bUnbuilt)
+		{
+			Trip.Speed = 0.0;
+			DriveHint = bLegEnd ? TEXT("looking up the road ahead") : TEXT("the world ahead is still being built");
+			Me->SetAutopilot(FVector2D(1.0, 0.0), 0.0, true); // (it stands)
+			return;
 		}
 		if (ToGo < DrivenEndM)
 		{
@@ -1492,14 +1635,45 @@ void UEarthCompany::Steer(double Dt)
 		// It steers for a point of its way a little ahead: its lane, or out round a car at the kerb. Held back for
 		// another car it slows and stands (Rate goes to 1), and sets off again when the way is clear; standing, it
 		// draws in to its kerb where there is room, to let the other by.
+		// How fast: the road's own speed here (the server's v: its limit, less through and before a bend) times the
+		// pace the rider has chosen; with no speeds from the server, the pace it always went at. It gathers and
+		// sheds speed as a car does.
 		const double Base = ToGo < 20.0 && !Trip.bMore ? 0.4 : 0.8;
-		const double Go = FMath::Clamp(1.0 - Give.Rate, 0.0, 1.0);
-		const auto Hold = [Life](uint64 Key) { return Life->Hold(Key); };
-		const EarthLife::FGuideAim Aim = EarthLife::GuideAim(Way, Trip.Along, Px, Pz, MineMount->Speed * Base * Dt, Hold, Give.Tuck, Go, Give.Tight);
-		const double Dx = Aim.X - Px, Dz = Aim.Y - Pz;
+		const double Road = Trip.Kmh.Num() > 0 ? EarthDrive::SpeedAt(Way.Dist, Trip.Kmh, Trip.Along) : MineMount->Speed * Base;
+		Trip.Speed = EarthDrive::EaseSpeed(Trip.Speed, FMath::Min(Road * EarthDrive::ArrivePace(DrivePace, ToGo, Trip.bMore), EarthDrive::EdgeSpeed(Edge, DrivePace)), Dt, DrivePace);
+		// Held back for another car it slows and stands (Rate goes to 1). (Driven faster than the road goes, it waits
+		// for nobody: it would stand more than it drove.)
+		const double Go = DrivePace > 1.0 ? 1.0 : FMath::Clamp(1.0 - Give.Rate, 0.0, 1.0);
+		// A slower car in front going its way it goes by (Give.bPass): out to the side its kerb is not, and in again.
+		Trip.Side += ((Give.bPass ? 1.0 : 0.0) - Trip.Side) * (1.0 - FMath::Exp(-EarthDrive::PassEase * Dt));
+		const double Step = Trip.Speed * Go * Dt;
+		EarthLife::FGuideAim Aim = EarthLife::GuideAim(Way, Trip.Along, Px, Pz, Step, Hold, Give.Tuck, Go, Give.Tight);
+		// (So fast that a frame takes it past the point it would steer for: the point a frame's drive on, then.)
+		const bool bLeap = !Aim.bCreep && Step > EarthLife::AimMostM && Aim.Off < 3.0;
+		if (bLeap)
+		{
+			const EarthLife::FTripPose On = EarthLife::GuidePose(Way, FMath::Min(Way.Length, Trip.Along + Step), Hold, Give.Tuck, Give.Tight);
+			Aim.X = On.X;
+			Aim.Y = On.Y;
+			Aim.Yaw = On.Yaw;
+		}
+		const double Lane = FMath::DegreesToRadians(Aim.Yaw), Out = Trip.Side * EarthDrive::PassM * (Way.bLeft ? 1.0 : -1.0);
+		const double Dx = Aim.X + FMath::Cos(Lane) * Out - Px, Dz = Aim.Y + FMath::Sin(Lane) * Out - Pz;
 		const double Far = std::hypot(Dx, Dz);
 		// (The engine's yaw is a compass heading: nought north, ninety east.)
-		Life->Guide(Trip.Thing, Trip.Guide, Trip.Give, Trip.Along, MineMount->Speed * Base, true, Px, Pz, PC ? PC->GetControlRotation().Yaw : Aim.Yaw);
+		// (To the other cars it goes no faster than the road does: a drive at four times that would else wait for
+		// everything within a quarter of a kilometre, and stand more than it drove.)
+		Life->Guide(Trip.Thing, Trip.Guide, Trip.Give, Trip.Along, FMath::Min(Trip.Speed, Road), true, Px, Pz, PC ? PC->GetControlRotation().Yaw : Aim.Yaw, true);
+		// (Short: the line shares the foot of the screen with the chat. The pace in words is said when it changes.)
+		DriveHint = FString::Printf(TEXT("1 / 2: speed (%d km/h)"), FMath::RoundToInt32(Trip.Speed * Go * 3.6));
+		// -EWTripLog: how the drive goes, every two seconds, for tests.
+		static double DriveLogAt = 0.0;
+		if (bTripLog && FPlatformTime::Seconds() - DriveLogAt > 2.0)
+		{
+			DriveLogAt = FPlatformTime::Seconds();
+			UE_LOG(LogTemp, Display, TEXT("EarthWalk: drive: %.0f m of %.0f%s, the road %.0f km/h, going %.0f km/h at %.2f times, held back %.2f%s, %.2f out to the side, %d speeds"),
+				Trip.Along, Way.Length, Trip.bMore ? TEXT(" and more") : TEXT(""), Road * 3.6, Trip.Speed * Go * 3.6, DrivePace, Give.Rate, Give.bPass ? TEXT(", going by a car") : TEXT(""), Trip.Side, Trip.Kmh.Num());
+		}
 		// -EWShotOut: the test picture (-EWShot, with a long -EWShotDelay) is taken the moment the car that is driving
 		// me is beside a car at the kerb and out round it.
 		static const bool bShotOut = FParse::Param(FCommandLine::Get(), TEXT("EWShotOut"));
@@ -1519,13 +1693,15 @@ void UEarthCompany::Steer(double Dt)
 		{
 			return;
 		}
-		Me->SetAutopilot(FVector2D(-Dz / Far, Dx / Far), Aim.bCreep ? FMath::Min(EarthLife::CreepPace, Far / FMath::Max(Dt, 0.001)) / MineMount->Speed : Base * Go);
+		// (Carried at just the speed worked out for it; and never in one frame past the point it steers for.)
+		const double MostNow = Far / FMath::Max(Dt, 0.001);
+		Me->SetAutopilot(FVector2D(-Dz / Far, Dx / Far), (Aim.bCreep ? FMath::Min(EarthLife::CreepPace, MostNow) : bLeap ? FMath::Min(Trip.Speed * Go, MostNow) : Trip.Speed * Go) / MineMount->Speed, true);
 		// The view follows the road: the way the lane runs here, or towards the line while the car is still joining it.
 		if (PC && !Aim.bCreep)
 		{
 			FRotator Look = PC->GetControlRotation();
 			const double Want = Aim.Off > 1.5 ? (std::atan2(Dx, -Dz) * 180.0) / UE_DOUBLE_PI : Aim.Yaw;
-			const double MaxTurn = (2.2 * 180.0 / UE_DOUBLE_PI) * Dt;
+			const double MaxTurn = (2.2 * 180.0 / UE_DOUBLE_PI) * FMath::Max(1.0, DrivePace) * Dt;
 			Look.Yaw += FMath::Clamp(FMath::FindDeltaAngleDegrees(Look.Yaw, Want), -MaxTurn, MaxTurn);
 			PC->SetControlRotation(Look);
 		}
@@ -2721,7 +2897,8 @@ void UEarthCompany::Frame(AEarthWalkCharacter* InPlayer, double Dt, double T)
 	RaceFrame(T);
 	Life->SetOutOfPlace(Hidden, Mounts);
 	DoorFrame(Dt);
-	const FString& First = RideHint.IsEmpty() ? DoorHint : RideHint;
+	const FString Ride = RideHint.IsEmpty() || DriveHint.IsEmpty() ? RideHint : RideHint + TEXT("      V: view      ") + DriveHint;
+	const FString& First = Ride.IsEmpty() ? DoorHint : Ride;
 	Hint = First.IsEmpty() ? TalkHint : TalkHint.IsEmpty() ? First : First + TEXT("      ") + TalkHint;
 	TestAids(Dt);
 }

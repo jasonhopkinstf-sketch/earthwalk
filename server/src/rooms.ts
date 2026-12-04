@@ -110,6 +110,8 @@ export interface Way {
   left?: boolean;
   /** The width in metres of the narrowest road on `path`: how far a car on it can draw in to its kerb, to let another by. */
   w?: number;
+  /** How fast a car takes each point of `path`, in kilometres an hour: the road's own speed, less through and before a bend. */
+  v?: number[];
 }
 /** A rider nearer than this to the end of a leg of a long drive is sent the next leg. */
 const ONWARD_NEAR_M = 400;
@@ -963,7 +965,7 @@ export class Rooms {
     if (m.ws.readyState !== m.ws.OPEN) return;
     m.ws.send(JSON.stringify({
       t: "order", thing, sp, act: "goto", name: way.name, lat: +way.lat.toFixed(7), lon: +way.lon.toFixed(7),
-      ...(way.path ? { path: way.path } : {}), ...(way.path && way.left ? { left: true } : {}), ...(way.path && way.w ? { w: way.w } : {}), ...(end ? { more: true } : {}), ...(onward ? { onward: true } : {}),
+      ...(way.path ? { path: way.path } : {}), ...(way.path && way.left ? { left: true } : {}), ...(way.path && way.w ? { w: way.w } : {}), ...(way.path && way.v ? { v: way.v } : {}), ...(end ? { more: true } : {}), ...(onward ? { onward: true } : {}),
     }));
   }
 

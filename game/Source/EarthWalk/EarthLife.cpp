@@ -618,7 +618,7 @@ void AEarthLife::Sync(const FVector2D& Me)
 	}
 }
 
-void AEarthLife::Guide(uint32 Thing, const TSharedPtr<EarthLife::FTrip>& Trip, const TSharedPtr<EarthLife::FGiveState>& St, double Along, double Pace, bool bAt, double AtX, double AtY, double AtYaw)
+void AEarthLife::Guide(uint32 Thing, const TSharedPtr<EarthLife::FTrip>& Trip, const TSharedPtr<EarthLife::FGiveState>& St, double Along, double Pace, bool bAt, double AtX, double AtY, double AtYaw, bool bPasses)
 {
 	if (!Trip.IsValid() || !St.IsValid())
 	{
@@ -629,6 +629,7 @@ void AEarthLife::Guide(uint32 Thing, const TSharedPtr<EarthLife::FTrip>& Trip, c
 	G.St = St;
 	G.Along = Along;
 	G.Pace = Pace;
+	G.bPasses = bPasses;
 	G.bAt = bAt;
 	G.AtX = AtX;
 	G.AtY = AtY;
@@ -1215,6 +1216,7 @@ void AEarthLife::DrawTraffic(const AEarthWorld* World, double Dt, double T, cons
 		G.St = Pair.Value.St.Get();
 		G.Along = Pair.Value.Along;
 		G.GuidePace = Pair.Value.Pace;
+		G.bPasses = Pair.Value.bPasses;
 		G.bAt = Pair.Value.bAt;
 		G.AtX = Pair.Value.AtX;
 		G.AtY = Pair.Value.AtY;

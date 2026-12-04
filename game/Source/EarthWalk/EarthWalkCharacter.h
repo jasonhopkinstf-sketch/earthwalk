@@ -6,6 +6,7 @@
 #include "EarthWalkCharacter.generated.h"
 
 class UCameraComponent;
+namespace EarthDrive { struct FFilmShot; }
 class UEarthAnimalFigure;
 class USpringArmComponent;
 struct FEarthMount;
@@ -102,8 +103,14 @@ public:
 	double SeatLiftCm() const;
 	/** How high this ride's seat is, when that is not the usual for its kind (the roof of a van is higher than a saloon's); below 0 for the usual. Forgotten at the next mount. */
 	void SetSeat(double Metres);
-	/** Being taken somewhere: the way to go (north and east, one unit long) and how much of the mount's pace to use. Cleared and set again each frame. */
-	void SetAutopilot(const FVector2D& NorthEast, double Pace);
+	/**
+	 * Being taken somewhere: the way to go (north and east, one unit long) and how much of the mount's pace to use.
+	 * Cleared and set again each frame. bExact: a car is carried at just that speed, and does not gather it by
+	 * itself (a drive whose speed is worked out for it: UEarthCompany::Steer).
+	 */
+	void SetAutopilot(const FVector2D& NorthEast, double Pace, bool bExact = false);
+	/** Nothing is being typed and the keys are the player's: a key pressed means what it says. */
+	bool KeysFree() const { return !bHandsOff && !bTyping; }
 	void ClearAutopilot() { bAutopilot = false; }
 	/** For tests: the picture asked for with -EWShot is taken in so many seconds, if it was to be later than that. */
 	void ShotSoon(float Seconds) { if (ShotCountdown > Seconds) { ShotCountdown = Seconds; } }
@@ -143,6 +150,8 @@ private:
 	void SetDriveFriction(bool bDriving);
 	void SetRideView(int32 NewView);
 	void HoverTick(float DeltaSeconds, APlayerController* PC);
+	void FilmTick(float DeltaSeconds, APlayerController* PC);
+	void NewFilmShot(double Heading, double Speed, bool bTunnel, const FVector2D& At, double FeetM);
 	/** True while something else is taking the player along: a train, a friend, or a mount finding its own way. */
 	bool IsTaken() const { return bCarried || (Mount && bAutopilot && !bSteering); }
 
@@ -158,6 +167,32 @@ private:
 	bool bRideDrift = false; // circling slowly by itself, until the mouse says where to look
 	bool bRideViewTested = false;
 	FVector RideWas = FVector::ZeroVector;
+
+	/**
+	 * The view from the roadside (EarthDrivePlan.h; the last of the views while riding): the shot being taken.
+	 * Road: the point of the road it is set against (metres east and south) and the way the road runs there
+	 * (radians, 0 north, clockwise). At: where the camera is (metres east, south and up).
+	 */
+	struct FFilm
+	{
+		const EarthDrive::FFilmShot* Shot = nullptr;
+		bool bFlip = false;
+		bool bTunnel = false;
+		bool bHasAt = false;
+		FVector2D Road = FVector2D::ZeroVector;
+		double RoadYaw = 0.0;
+		double Yaw = 0.0;
+		FVector At = FVector::ZeroVector;
+		double Age = 0.0;
+		double Hidden = 0.0;
+		double Lens = 0.0; // the angle it sees from top to bottom now, degrees; 0 before its first frame
+	};
+	FFilm Film;
+	int32 FilmShotsTaken = 0;
+	float FilmFov0 = 0.f;    // the camera's own lens, to put back afterwards
+	double FilmCourse = 0.0; // which way the ride is going (radians, 0 north, clockwise), and how fast (metres a second)
+	double FilmSpeed = 0.0;
+	FVector FilmWas = FVector::ZeroVector;
 
 	UPROPERTY()
 	TObjectPtr<USpringArmComponent> Boom;
@@ -215,6 +250,7 @@ private:
 	bool bAutopilot = false;
 	FVector2D AutoNorthEast = FVector2D::ZeroVector;
 	double AutoPace = 0.0;
+	bool bAutoExact = false;
 	bool bHasGoodSpot = false; // the last place the mount was allowed to be: off the water, or on it for a boat
 	FVector GoodSpot = FVector::ZeroVector;
 

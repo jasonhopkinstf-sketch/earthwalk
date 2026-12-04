@@ -32,7 +32,9 @@ export const ACTIONS = [
   row("fly", "Go somewhere", "Fly, or land", "Up into the air and down again.", "F", "fly"),
 
   row("ride", "Ride and drive", "Hop on, or hop off", "The nearest animal, car, tractor, boat or train. At a door with a COME IN sign, go in.", "E", "", "", "", "Ride"),
-  row("above", "Ride and drive", "Look from above", "While you ride or are carried: a camera above and behind, then one high over the rooftops, then your seat again.", "V"),
+  row("above", "Ride and drive", "Change the view", "While you ride or are carried: from above and behind, from high over the rooftops, from the roadside as you go by, then your seat.", "V"),
+  row("slower", "Ride and drive", "Drive slower", "While a taxi or your car drives you somewhere: a step slower, down to a crawl.", "1"),
+  row("faster", "Ride and drive", "Drive faster", "While a taxi or your car drives you somewhere: a step faster, up to really fast. In the middle it keeps to each road's own speed.", "2"),
   row("car", "Ride and drive", "Call my car", "Your own car drives to where you are.", "C", "car", "", "", "My car"),
   row("caraway", "Ride and drive", "Send my car away", "It goes back to wherever it waits.", "", "car away"),
   row("taketo", "Ride and drive", "Take me to...", "On an animal or in a car: tell it where, and it carries you there by itself.", "", "", "Where should it take you?", "the beach"),

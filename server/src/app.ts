@@ -256,7 +256,7 @@ export function createApp(options: AppOptions = {}): App {
       ? await Promise.race([routeBetween(lat, lon, found.lat, found.lon, true).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), long ? 45_000 : 12_000).unref())])
       : null;
     // (Driven on the car's own side of the road, not down the middle of it.)
-    return { name: found.name.split(",").slice(0, 2).join(","), lat: found.lat, lon: found.lon, ...(driven ? { path: laned(driven, drivesLeft(lat, lon)), ...(drivesLeft(lat, lon) ? { left: true } : {}), ...(narrowest(driven) ? { w: narrowest(driven) } : {}), ...(driven.more ? { more: true } : {}) } : {}) };
+    return { name: found.name.split(",").slice(0, 2).join(","), lat: found.lat, lon: found.lon, ...(driven ? { path: laned(driven, drivesLeft(lat, lon)), ...(drivesLeft(lat, lon) ? { left: true } : {}), ...(narrowest(driven) ? { w: narrowest(driven) } : {}), ...(driven.speeds?.length === driven.path.length ? { v: driven.speeds } : {}), ...(driven.more ? { more: true } : {}) } : {}) };
   };
   /** A taxi for someone at a position who wants to go to a place: the place, and a road for the taxi to come along from a few streets away. */
   const cab = async (lat: number, lon: number, place: string, at?: { lat: number; lon: number }) => {
