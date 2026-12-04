@@ -87,6 +87,7 @@ namespace
 		{ TEXT("news"), TEXT("The game"), TEXT("What's new"), TEXT("What has been added to EarthWalk lately."), TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("help"), TEXT("The game"), TEXT("Every typed command"), TEXT("Lists the slash commands in the chat window, for those who like typing."), TEXT(""), TEXT("help"), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("suggest"), TEXT("The game"), TEXT("Suggest something..."), TEXT("Tell the people who make EarthWalk what you would like in it."), TEXT(""), TEXT("suggest"), TEXT("What would you like to see in the game?"), TEXT("more animals to ride"), TEXT("") },
+		{ TEXT("update"), TEXT("The game"), TEXT("Get the newest version"), TEXT("Says whether a newer EarthWalk is out, and downloads it."), TEXT(""), TEXT("update"), TEXT(""), TEXT(""), TEXT("") },
 		{ TEXT("quit"), TEXT("The game"), TEXT("Leave EarthWalk"), TEXT("Where you are is remembered for next time."), TEXT("Esc Esc"), TEXT("quit"), TEXT(""), TEXT(""), TEXT("") },
 	};
 
@@ -473,6 +474,14 @@ void SEarthMenu::Construct(const FArguments&, AEarthWalkHUD* InOwner)
 			.Padding(FMargin(22.f, 10.f, 22.f, 11.f))
 			.Visibility(EVisibility::Collapsed)
 		]
+		// A newer version is out: a small card at the left, under the player's own bar.
+		+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(12.f, 150.f, 0.f, 0.f)
+		[
+			SAssignNew(UpdatePanel, SBorder)
+			.BorderImage(&BasicsBrush)
+			.Padding(FMargin(14.f, 10.f, 14.f, 12.f))
+			.Visibility(EVisibility::Collapsed)
+		]
 		// "Change my animal": the six on cards, in the middle of the screen.
 		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
 		[
@@ -492,7 +501,50 @@ void SEarthMenu::ShowMenu(bool bShow)
 	MenuPanel->SetVisibility(bShow ? EVisibility::Visible : EVisibility::Collapsed);
 }
 
-void SEarthMenu::ShowNews(bool bShow, const TArray<FEarthNewsEntry>& Entries, const FString& Foot)
+void SEarthMenu::ShowUpdate(bool bShow, const FString& Title, const FString& Sub)
+{
+	UpdatePanel->SetVisibility(bShow ? EVisibility::Visible : EVisibility::Collapsed);
+	if (!bShow)
+	{
+		return;
+	}
+	const TWeakObjectPtr<AEarthWalkHUD> Hud = Owner;
+	const auto Button = [this, Hud](const FString& Label, const FString& Which, bool bMain)
+	{
+		return SNew(SButton)
+			.IsFocusable(false) // a click must not take the keyboard from the game
+			.ButtonStyle(bMain ? &OnButton : &StripButton)
+			.ContentPadding(FMargin(12.f, 6.f))
+			.OnClicked_Lambda([Hud, Which]()
+			{
+				if (AEarthWalkHUD* Screen = Hud.Get())
+				{
+					Screen->UpdateAction(Which);
+				}
+				return FReply::Handled();
+			})
+			[
+				Line(Label, TEXT("Bold"), 12, FLinearColor::White)
+			];
+	};
+	UpdatePanel->SetContent(
+		SNew(SBox).WidthOverride(286.f)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[Line(TEXT("NEW VERSION"), TEXT("Bold"), 10, GoldColor)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 2.f, 0.f, 0.f)[Line(Title, TEXT("Bold"), 15, FLinearColor::White, 286.f)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 1.f, 0.f, 9.f)[Line(Sub, TEXT("Regular"), 11, DimColor, 286.f)]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 6.f, 0.f)[Button(TEXT("What's in it"), TEXT("news"), false)]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 6.f, 0.f)[Button(TEXT("Download"), TEXT("get"), true)]
+				+ SHorizontalBox::Slot().AutoWidth()[Button(TEXT("Later"), TEXT("later"), false)]
+			]
+		]);
+}
+
+void SEarthMenu::ShowNews(bool bShow, const TArray<FEarthNewsEntry>& Entries, const FString& Foot, const FString& Download)
 {
 	NewsPanel->SetVisibility(bShow ? EVisibility::Visible : EVisibility::Collapsed);
 	if (!bShow)
@@ -556,7 +608,27 @@ void SEarthMenu::ShowNews(bool bShow, const TArray<FEarthNewsEntry>& Entries, co
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 14.f, 0.f, 0.f)
 			[
 				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(0.f, 0.f, 16.f, 0.f)[Line(Foot, TEXT("Italic"), 11, DimColor, 480.f)]
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(0.f, 0.f, 16.f, 0.f)[Line(Foot, TEXT("Italic"), 11, DimColor, Download.IsEmpty() ? 480.f : 330.f)]
+				// The newer version itself, when there is one to be had.
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 8.f, 0.f)
+				[
+					SNew(SButton)
+					.IsFocusable(false)
+					.ButtonStyle(&OnButton)
+					.ContentPadding(FMargin(18.f, 8.f))
+					.Visibility(Download.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible)
+					.OnClicked_Lambda([Hud]()
+					{
+						if (AEarthWalkHUD* Screen = Hud.Get())
+						{
+							Screen->UpdateAction(TEXT("get"));
+						}
+						return FReply::Handled();
+					})
+					[
+						Line(Download, TEXT("Bold"), 14, FLinearColor::White)
+					]
+				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
 					SNew(SButton)

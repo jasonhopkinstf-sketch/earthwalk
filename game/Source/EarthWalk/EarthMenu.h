@@ -114,8 +114,14 @@ public:
 	/**
 	 * "What's new": a card in the middle of the screen with what has been added since the player was
 	 * last here, newest first, a line under it (`Foot`, or nothing) and a button that puts it away.
+	 * `Download`, when there is a newer version to be had, is what a second button says ("Download 0.2.57").
 	 */
-	void ShowNews(bool bShow, const TArray<FEarthNewsEntry>& Entries = TArray<FEarthNewsEntry>(), const FString& Foot = FString());
+	void ShowNews(bool bShow, const TArray<FEarthNewsEntry>& Entries = TArray<FEarthNewsEntry>(), const FString& Foot = FString(), const FString& Download = FString());
+	/**
+	 * A newer version is out: a small card at the left of the screen that says so (`Title`, and `Sub` under it),
+	 * with three buttons: what is in it, the download, and later.
+	 */
+	void ShowUpdate(bool bShow, const FString& Title = FString(), const FString& Sub = FString());
 
 private:
 	TSharedRef<SWidget> ActionButton(const FEarthAction& Action, bool bOnStrip);
@@ -133,6 +139,7 @@ private:
 	TSharedPtr<SBorder> ChoicePanel;
 	TSharedPtr<SBorder> AnimalPanel;
 	TSharedPtr<SBorder> BasicsPanel;
+	TSharedPtr<SBorder> UpdatePanel;
 	bool bBasicsShown = false;
 	bool bBasicsCovered = false;
 	// The card of the first steps: dark, with a yellow line round it.

@@ -12,6 +12,7 @@ const FIELDS = ["id", "group", "title", "about", "key", "command", "ask", "askHi
 /** Things in the Windows menu that the browser game has no use for, or does not have yet. */
 const NOT_IN_BROWSER: Record<string, string> = {
   quit: "a browser tab is closed, not quit",
+  update: "a browser tab always has the newest version",
 };
 /**
  * Things in the browser's menu that are meant for both games, in the place they are to have in both, and that the

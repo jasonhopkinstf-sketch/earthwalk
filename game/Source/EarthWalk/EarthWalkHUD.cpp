@@ -1864,6 +1864,21 @@ void AEarthWalkHUD::Tick(float DeltaSeconds)
 			AskDone(Answer.Replace(TEXT("_"), TEXT(" ")));
 		}
 	}
+	// Is a newer version out? Asked before the news is, so that its card can carry the download, and every half hour after.
+	if (FPlatformTime::Seconds() - StartedAt > 3.0 && FPlatformTime::Seconds() - UpdateAskedAt > 1800.0)
+	{
+		CheckUpdate(false);
+	}
+	// The card that says so stands aside for whatever else is up.
+	{
+		const bool bWanted = !UpdateVersion.IsEmpty() && !bUpdateLater && !bAskOpen && !bChoiceOpen && !bAnimalsOpen && !bNewsOpen && !bMenuOpen && !bPassportOpen && !bShowsOpen
+			&& !(WorldMap && WorldMap->IsOpen()) && !(Lunch && Lunch->IsOpen()) && !(House && House->IsOpen()) && !(Care && Care->IsOpen());
+		if (bWanted != bUpdateShown && Menu.IsValid())
+		{
+			bUpdateShown = bWanted;
+			Menu->ShowUpdate(bWanted, FString::Printf(TEXT("EarthWalk %s is out"), *UpdateVersion), FString::Printf(TEXT("You have %s."), *GameVersion()));
+		}
+	}
 	// What is new since last time, a few seconds after arriving: once the world is on the screen, and not over anything else.
 	if (!bNewsChecked && FPlatformTime::Seconds() - StartedAt > 8.0 && !Typing() && !bMenuOpen && !bPassportOpen && !bShowsOpen && !(Lunch && Lunch->IsOpen()))
 	{
@@ -2776,15 +2791,119 @@ void AEarthWalkHUD::OpenNews(bool bOnlyNew)
 		{
 			return; // busy with something else by now: it is in the menu when wanted
 		}
+		// (A newer version that can be downloaded has its button on the card; one the server has and no installer
+		// yet, in the hour between the two, is only spoken of.)
 		const FString Mine = GameVersion();
-		const FString Foot = !Latest.IsEmpty() && Mine != TEXT("dev") && CompareVersions(Mine, Latest) < 0
-			? FString::Printf(TEXT("You are playing EarthWalk %s, and the newest is %s. Some of this needs the newest: install it from where you got this one."), *Mine, *Latest)
+		const FString Foot = !UpdateVersion.IsEmpty()
+			? FString::Printf(TEXT("You are playing EarthWalk %s, and %s is out. Some of this needs it."), *Mine, *UpdateVersion)
+			: !Latest.IsEmpty() && Mine != TEXT("dev") && CompareVersions(Mine, Latest) < 0
+			? FString::Printf(TEXT("You are playing EarthWalk %s, and the newest is %s. Some of this needs the newest: the game will say when it is ready to download."), *Mine, *Latest)
 			: FString();
 		CloseMenu();
-		Menu->ShowNews(true, Entries, Foot);
+		Menu->ShowNews(true, Entries, Foot, UpdateVersion.IsEmpty() ? FString() : FString::Printf(TEXT("Download %s"), *UpdateVersion));
 		bNewsOpen = true;
 	});
 	Request->ProcessRequest();
+}
+
+void AEarthWalkHUD::CheckUpdate(bool bSay)
+{
+	UpdateAskedAt = FPlatformTime::Seconds();
+	const FString Mine = GameVersion();
+	const auto Answer = [this, bSay, Mine](const FString& Version, const FString& Name, int32 Mb)
+	{
+		const bool bNewer = !Version.IsEmpty() && Mine != TEXT("dev") && CompareVersions(Mine, Version) < 0;
+		UE_LOG(LogTemp, Display, TEXT("EarthWalk: update: the newest installer is %s, this game is %s: %s"), Version.IsEmpty() ? TEXT("not known") : *Version, *Mine,
+			bNewer ? TEXT("a newer one is out") : TEXT("nothing newer"));
+		if (bNewer)
+		{
+			if (UpdateVersion != Version || bSay)
+			{
+				bUpdateLater = false; // a newer one still, or asked for: worth showing again
+			}
+			UpdateVersion = Version;
+			UpdateName = Name;
+			UpdateMb = Mb;
+			if (bSay)
+			{
+				AddLine(FString::Printf(TEXT("EarthWalk %s is out, and you have %s. The card at the left has what is in it and the download."), *Version, *Mine), NoticeColor);
+			}
+			return;
+		}
+		UpdateVersion.Reset();
+		if (bSay)
+		{
+			AddLine(Version.IsEmpty() ? FString(TEXT("Could not find out just now whether there is a newer version.")) : FString::Printf(TEXT("You have the newest EarthWalk (%s)."), *Mine), NoticeColor);
+		}
+	};
+	// -EWUpdateTest=9.9.9 pretends that version is out, whatever the server says: for tests.
+	FString Pretend;
+	if (FParse::Value(FCommandLine::Get(), TEXT("-EWUpdateTest="), Pretend))
+	{
+		bUpdatePretend = true;
+		Answer(Pretend, FString::Printf(TEXT("EarthWalk-Setup-%s.exe"), *Pretend), 279);
+		return;
+	}
+	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(FString::Printf(TEXT("%s/v1/installer"), *FEarthWalkConfig::ServerUrl()));
+	Request->SetVerb(TEXT("GET"));
+	Request->SetTimeout(20.f);
+	Request->OnProcessRequestComplete().BindWeakLambda(this, [Answer](FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected)
+	{
+		TSharedPtr<FJsonObject> Json;
+		FString Version, Name;
+		double Mb = 0.0;
+		if (bConnected && Response.IsValid() && Response->GetResponseCode() == 200
+			&& FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Json) && Json.IsValid())
+		{
+			Json->TryGetStringField(TEXT("version"), Version);
+			Json->TryGetStringField(TEXT("name"), Name);
+			Json->TryGetNumberField(TEXT("mb"), Mb);
+		}
+		Answer(Version, Name, FMath::RoundToInt32(Mb));
+	});
+	Request->ProcessRequest();
+}
+
+void AEarthWalkHUD::UpdateAction(const FString& Which)
+{
+	UE_LOG(LogTemp, Display, TEXT("EarthWalk: update: \"%s\" asked for"), *Which);
+	if (Which == TEXT("news"))
+	{
+		OpenNews(false);
+	}
+	else if (Which == TEXT("later"))
+	{
+		bUpdateLater = true;
+		AddLine(TEXT("It is in the menu when you want it: Tab, then \"Get the newest version\"."), NoticeColor);
+	}
+	else if (UpdateVersion.IsEmpty())
+	{
+		CheckUpdate(true); // from the menu, before anything is known: look, and say
+	}
+	else
+	{
+		// The server's /download goes to the newest installer itself (server/src/download.ts), which the browser then fetches.
+		FString Page = FEarthWalkConfig::ServerUrl();
+		while (Page.EndsWith(TEXT("/")))
+		{
+			Page.LeftChopInline(1);
+		}
+		Page += TEXT("/download");
+		if (bUpdatePretend)
+		{
+			UE_LOG(LogTemp, Display, TEXT("EarthWalk: update: would open %s (a test: nothing is downloaded)"), *Page);
+		}
+		else
+		{
+			FPlatformProcess::LaunchURL(*Page, nullptr, nullptr);
+		}
+		CloseNews();
+		bUpdateLater = false;
+		AddLine(FString::Printf(TEXT("Your browser is downloading %s%s. When it has finished, leave the game (Esc twice) and open the file. It installs over this one and keeps your settings."),
+			UpdateName.IsEmpty() ? TEXT("the installer") : *UpdateName, UpdateMb > 0 ? *FString::Printf(TEXT(" (%d MB)"), UpdateMb) : TEXT("")), NoticeColor);
+		AddLine(FString::Printf(TEXT("If nothing downloads, open %s yourself."), *Page), NoticeColor);
+	}
 }
 
 void AEarthWalkHUD::CloseNews()
@@ -3719,6 +3838,11 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 	{
 		OpenNews(false);
 	}
+	else if (Command == TEXT("update"))
+	{
+		// "/update" looks for a newer version, or fetches the one already found; "update news" and "update later" are the card's other buttons, for tests.
+		UpdateAction(Argument.IsEmpty() ? FString(TEXT("get")) : Argument.ToLower());
+	}
 	else if (Command == TEXT("basics"))
 	{
 		BeginBasics(); // the first steps, from the first again
@@ -3943,6 +4067,7 @@ void AEarthWalkHUD::RunCommand(const FString& Command, const FString& Argument)
 	else if (Command == TEXT("help"))
 	{
 		AddLine(TEXT("Tab   everything you can do, to click. The buttons along the bottom are the most used; Z hides them and brings them back."), NoticeColor);
+		AddLine(TEXT("/update   is there a newer version of the game? Says so, and downloads it"), NoticeColor);
 		AddLine(TEXT("/basics   the first steps again, one at a time        (typing a line while you walk, you keep walking: the arrows steer, stop and start you)"), NoticeColor);
 		AddLine(TEXT("C   your car comes to you (not while flying, when C is down)        X   a taxi: it asks where to, comes to you, and drives you there"), NoticeColor);
 		AddLine(TEXT("Q   ask the guide in plain words: where am I, what is near here, how do I get to the beach? Or type /guide and your question."), NoticeColor);

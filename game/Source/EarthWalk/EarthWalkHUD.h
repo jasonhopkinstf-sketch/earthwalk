@@ -87,6 +87,8 @@ public:
 	void TalkSay(const FString& Text);
 	/** Puts the "What's new" card away: its button, or Esc. */
 	void CloseNews();
+	/** A button of the "new version" card, or the news card's download: "news" what is in it, "get" the download, "later" away with the card. */
+	void UpdateAction(const FString& Which);
 	/** Esc on the bubble's line: the conversation is over. */
 	void EndTalk() { CloseTalk(true); }
 	/** Covers the screen with these words (the seeker at hide and seek, while the others hide); nothing takes it away. */
@@ -213,6 +215,18 @@ private:
 	bool bChatPinned = false;
 	bool bNewsAsking = false;// the look on arriving has been asked of the server and has no answer yet
 	double NewsClosedAt = 0.0;
+
+	// A newer version than this game is out (the server's GET /v1/installer names the newest installer published):
+	// a small card says so, with what is in it and the download. Asked on arriving and every half hour after;
+	// bSay is the asking from the menu, which answers in words whichever way it is.
+	void CheckUpdate(bool bSay);
+	FString UpdateVersion;          // the newest installer's version when it is newer than this game, else empty
+	FString UpdateName;             // its file's name
+	int32 UpdateMb = 0;
+	double UpdateAskedAt = -1.0e9;
+	bool bUpdateLater = false;      // "Later" was pressed: the card stays away for this launch
+	bool bUpdateShown = false;
+	bool bUpdatePretend = false;    // -EWUpdateTest=<version>: for tests, and the download is only logged
 
 	TSharedPtr<SEarthMenu> Menu;
 	bool bMenuOpen = false;
