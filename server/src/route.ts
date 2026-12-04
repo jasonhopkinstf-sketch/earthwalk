@@ -3,7 +3,7 @@
 // reaches as far as a few data tiles; beyond that the caller does without one.
 
 import { CHUNK_Z, latToY, lonToX, metersPerTile, xToLon, yToLat } from "./geo.ts";
-import { DATA_Z, loadFeatures, type Features } from "./osm.ts";
+import { DATA_Z, loadFeatures, mainsRound, type Features, type Mains } from "./osm.ts";
 
 /** As the crow flies, the furthest a route is looked for in one go; and the most data tiles it may need. */
 export const ROUTE_MAX_M = 2500;
@@ -12,10 +12,33 @@ export const ROUTE_MAX_M = 2500;
  * to the point nearest the place that the roads round the car reach: the map for the whole way is never
  * wanted at once, only what the world is about to show anyway. Beyond this nobody is driven.
  */
-export const ROUTE_FAR_M = 10_000;
+export const ROUTE_FAR_M = 150_000;
+/**
+ * Farther off than this, a drive is made only along a plan of the main roads (`alongMains`): legs that
+ * each make for the nearest road to the place get nowhere in a hundred kilometres. The car must then be
+ * within LONG_SNAP_M of one of the bigger roads, and each leg makes for that road first.
+ */
+export const ROUTE_LONG_M = 10_000;
+const LONG_SNAP_M = 2500;
+/** A plan of a long drive is kept this long for the legs that follow, and is the same drive while the car is this near it. */
+const PLAN_KEEP_MS = 30 * 60_000;
+const PLAN_NEAR_M = 600;
+const PLANS_KEPT = 8;
 /** How far towards the place a leg looks for roads; and how much nearer the place it must end to be worth driving. */
 const LEG_M = 2200;
 const LEG_GAIN_M = 400;
+/**
+ * A long drive is first planned along the main roads of the country round it, and each leg then makes for
+ * the point so far along that plan. Without it a leg makes for the road nearest the place as the crow
+ * flies, and across a harbour that is a wharf: the car drove to the water's edge and stopped there, with
+ * the bridge a few kilometres behind it. The main roads are looked at this far out from both ends, each
+ * end must be this near one, and a leg must end this near the point it made for.
+ */
+const MAINS_PAD_M = 5500;
+const MAINS_SNAP_M = 1500;
+const VIA_NEAR_M = 120;
+/** Gives the main roads round a box (west, south, east, north), or null when they are not to be had. */
+export type MainsLoader = (west: number, south: number, east: number, north: number) => Promise<Mains | null>;
 /** A leg would sooner end on a main road than up a side street this much nearer the place. */
 const MAIN_PULL_M = 250;
 const isMain = (hw: string | undefined): boolean => /^(motorway|trunk|primary|secondary|tertiary)(_link)?$/.test(hw ?? "");
@@ -115,19 +138,48 @@ class Heap {
  * `far`: a place farther off than ROUTE_MAX_M (and no farther than ROUTE_FAR_M) is not given up on:
  * the answer is then the first leg of the drive (`more`), and the next is asked for from where it ends.
  */
-export async function planRoute(fromLat: number, fromLon: number, toLat: number, toLon: number, load: (dx: number, dy: number) => Promise<Features> = loadFeatures, far = false): Promise<Route | null> {
+export async function planRoute(
+  fromLat: number, fromLon: number, toLat: number, toLon: number, load: (dx: number, dy: number) => Promise<Features> = loadFeatures, far = false,
+  mains: MainsLoader | null = load === loadFeatures ? mainsRound : null, byMains = false,
+): Promise<Route | null> {
   const fx = lonToX(fromLon), fy = latToY(fromLat), tx = lonToX(toLon), ty = latToY(toLat);
   const S = metersPerTile((fy + ty) / 2, CHUNK_Z);
   const crow = Math.hypot(tx - fx, ty - fy) * S;
-  const leg = crow > ROUTE_MAX_M;
+  // (`byMains`: the place is near, but no way to it was found among the roads between: across the water, it may be.)
+  const leg = crow > ROUTE_MAX_M || byMains;
   if (leg && (!far || crow > ROUTE_FAR_M)) return null;
-  // A leg looks for roads only as far as a point on the way to the place.
-  const ax = leg ? fx + ((tx - fx) * LEG_M) / crow : tx, ay = leg ? fy + ((ty - fy) * LEG_M) / crow : ty;
   const shift = CHUNK_Z - DATA_Z;
   const pad = 250 / S;
-  const dx0 = Math.floor(Math.min(fx, ax) - pad) >> shift, dx1 = Math.floor(Math.max(fx, ax) + pad) >> shift;
-  const dy0 = Math.floor(Math.min(fy, ay) - pad) >> shift, dy1 = Math.floor(Math.max(fy, ay) + pad) >> shift;
-  if ((dx1 - dx0 + 1) * (dy1 - dy0 + 1) > TILE_CAP) return null;
+  const tilesOf = (x0: number, y0: number, x1: number, y1: number): [number, number, number, number] =>
+    [Math.floor(x0 - pad) >> shift, Math.floor(y0 - pad) >> shift, Math.floor(x1 + pad) >> shift, Math.floor(y1 + pad) >> shift];
+  const fits = (t: [number, number, number, number]): boolean => (t[2] - t[0] + 1) * (t[3] - t[1] + 1) <= TILE_CAP;
+  // The plan along the main roads, and the point of it this leg makes for.
+  let via: [number, number] | null = null;
+  let box: [number, number, number, number] | null = null;
+  const long = crow > ROUTE_LONG_M;
+  if (leg && mains) {
+    const plan = await (long ? planKept(fx, fy, tx, ty, S, mains) : alongMains(fx, fy, tx, ty, S, mains)).catch(() => null);
+    // (A car some way from the plan's first road makes for that road first: `off` is how far it is.)
+    const off = plan ? Math.hypot(plan[0][0] - fx, plan[0][1] - fy) * S : 0;
+    for (let reach = LEG_M; plan && !via && reach >= LEG_M / 4; reach /= 2) {
+      let x0 = fx, y0 = fy, x1 = fx, y1 = fy, n = 0;
+      for (; n < plan.length; n++) {
+        x0 = Math.min(x0, plan[n][0]); x1 = Math.max(x1, plan[n][0]); y0 = Math.min(y0, plan[n][1]); y1 = Math.max(y1, plan[n][1]);
+        if (off + plan[n][2] >= reach) break;
+      }
+      const t = tilesOf(x0, y0, x1, y1);
+      if (fits(t)) { via = [plan[Math.min(n, plan.length - 1)][0], plan[Math.min(n, plan.length - 1)][1]]; box = t; }
+    }
+  }
+  if ((byMains || long) && !via) return null;
+  // A leg looks for roads only as far as a point on the way to the place.
+  const ax = via ? via[0] : leg ? fx + ((tx - fx) * LEG_M) / crow : tx, ay = via ? via[1] : leg ? fy + ((ty - fy) * LEG_M) / crow : ty;
+  const [dx0, dy0, dx1, dy1] = box ?? tilesOf(Math.min(fx, ax), Math.min(fy, ay), Math.max(fx, ax), Math.max(fy, ay));
+  if (!fits([dx0, dy0, dx1, dy1])) return null;
+  /** The same drive planned the old way, when the plan along the main roads comes to nothing here. */
+  const plainly = (): Promise<Route | null> => (byMains ? Promise.resolve(null) : planRoute(fromLat, fromLon, toLat, toLon, load, far, null));
+  /** A place near by that the roads between do not reach: by the main roads, then, if that is allowed. */
+  const round = (): Promise<Route | null> => (far && mains && !leg ? planRoute(fromLat, fromLon, toLat, toLon, load, far, mains, true) : Promise.resolve(null));
   const tiles: Promise<Features>[] = [];
   for (let dy = dy0; dy <= dy1; dy++) for (let dx = dx0; dx <= dx1; dx++) tiles.push(load(dx, dy));
 
@@ -213,7 +265,20 @@ export async function planRoute(fromLat: number, fromLon: number, toLat: number,
     }
   };
   let start = -1, end = -1;
-  if (leg) {
+  if (via) {
+    // Whichever street point comes nearest the point made for, of those the roads beside the car reach.
+    let best = Infinity;
+    for (const [node0, d0] of [...starts.values()].sort((a, b) => a[1] - b[1]).slice(0, 4)) {
+      spread(node0, -1);
+      for (let i = 0; i < xs.length; i++) {
+        if (!street[i] || !Number.isFinite(cost[i]) || i === node0) continue;
+        const off = Math.hypot(via[0] - xs[i], via[1] - ys[i]) * S;
+        if (off <= VIA_NEAR_M && off + d0 * S < best) { best = off + d0 * S; start = node0; end = i; }
+      }
+    }
+    if (end < 0) return plainly();
+    spread(start, end);
+  } else if (leg) {
     // Whichever of the networks beside the car gets nearest the place: the roads of a car park get nowhere.
     let best = Infinity;
     for (const [node0, d0] of [...starts.values()].sort((a, b) => a[1] - b[1]).slice(0, 4)) {
@@ -234,10 +299,11 @@ export async function planRoute(fromLat: number, fromLon: number, toLat: number,
       const there = ends.get(net);
       if (there && d0 + there[1] < least) { least = d0 + there[1]; start = node0; end = there[0]; }
     }
-    if (start < 0 || end < 0 || start === end) return null;
+    if (start < 0 || end < 0) return round();
+    if (start === end) return null;
     spread(start, end);
   }
-  if (!Number.isFinite(cost[end])) return null;
+  if (!Number.isFinite(cost[end])) return leg ? null : round();
   const nodes: number[] = [];
   for (let n = end; n >= 0; n = from[n]) nodes.push(n);
   nodes.reverse();
@@ -264,4 +330,117 @@ export async function planRoute(fromLat: number, fromLon: number, toLat: number,
     for (let k = 1; k <= steps; k++) add(ax + ((bx - ax) * k) / steps, ay + ((by - ay) * k) / steps);
   }
   return { path, metres: Math.round(metres), widths, ...(leg ? { more: true } : {}) };
+}
+
+/**
+ * The plan of a long drive, which is made once and kept for the legs that follow: each leg asks from where
+ * the last ended, which is on the plan, and is given the rest of it from there. A car that has left the
+ * plan (its driver took the wheel) has a new one made.
+ */
+const plans = new WeakMap<MainsLoader, Map<string, { plan: [number, number, number][]; at: number }>>();
+async function planKept(fx: number, fy: number, tx: number, ty: number, S: number, mains: MainsLoader): Promise<[number, number, number][] | null> {
+  let kept = plans.get(mains);
+  if (!kept) plans.set(mains, (kept = new Map()));
+  const key = `${tx.toFixed(3)},${ty.toFixed(3)}`;
+  const had = kept.get(key);
+  if (had && Date.now() - had.at < PLAN_KEEP_MS) {
+    let nearest = -1, least = PLAN_NEAR_M;
+    for (let i = 0; i < had.plan.length; i++) {
+      const d = Math.hypot(had.plan[i][0] - fx, had.plan[i][1] - fy) * S;
+      if (d < least) { least = d; nearest = i; }
+    }
+    // (Not its very end: from there the place itself is made for, by a plan of the roads close by.)
+    if (nearest >= 0 && nearest < had.plan.length - 1) {
+      had.at = Date.now();
+      const m0 = had.plan[nearest][2];
+      return had.plan.slice(nearest).map(([x, y, m]) => [x, y, m - m0]);
+    }
+  }
+  const plan = await alongMains(fx, fy, tx, ty, S, mains, LONG_SNAP_M);
+  if (plan) {
+    kept.delete(key);
+    kept.set(key, { plan, at: Date.now() });
+    if (kept.size > PLANS_KEPT) kept.delete(kept.keys().next().value!);
+  }
+  return plan;
+}
+
+/**
+ * The way along the main roads from near one position to near another: its points in turn, each with how
+ * far along the way it is ([x, y, metres], in the tile units of a chunk). Null when the main roads are not
+ * to be had, or neither end is near one, or they do not join the two.
+ */
+async function alongMains(fx: number, fy: number, tx: number, ty: number, S: number, mains: MainsLoader, snapM = MAINS_SNAP_M): Promise<[number, number, number][] | null> {
+  const padLon = MAINS_PAD_M / S, x0 = Math.min(fx, tx) - padLon, x1 = Math.max(fx, tx) + padLon, y0 = Math.min(fy, ty) - padLon, y1 = Math.max(fy, ty) + padLon;
+  const roads = await mains(xToLon(x0), yToLat(y1), xToLon(x1), yToLat(y0));
+  if (!roads) return null;
+  const ids = new Map<string, number>();
+  const xs: number[] = [], ys: number[] = [];
+  const next: [number, number][][] = [];
+  const node = (lon: number, lat: number): number => {
+    const key = `${lon},${lat}`;
+    let id = ids.get(key);
+    if (id === undefined) { ids.set(key, (id = xs.length)); xs.push(lonToX(lon)); ys.push(latToY(lat)); next.push([]); }
+    return id;
+  };
+  for (const road of roads) {
+    let a = -1;
+    for (let i = 0; i + 1 < road.length; i += 2) {
+      const x = lonToX(road[i]), y = latToY(road[i + 1]);
+      if (x < x0 || x > x1 || y < y0 || y > y1) { a = -1; continue; }
+      const b = node(road[i], road[i + 1]);
+      if (a >= 0 && a !== b) {
+        const m = Math.hypot(xs[b] - xs[a], ys[b] - ys[a]) * S;
+        next[a].push([b, m]);
+        next[b].push([a, m]);
+      }
+      a = b;
+    }
+  }
+  const network = new Int32Array(xs.length).fill(-1);
+  let networks = 0;
+  for (let i = 0; i < xs.length; i++) {
+    if (network[i] >= 0) continue;
+    const stack = [i];
+    network[i] = networks;
+    while (stack.length) {
+      const n = stack.pop()!;
+      for (const [m] of next[n]) if (network[m] < 0) { network[m] = networks; stack.push(m); }
+    }
+    networks++;
+  }
+  const nearestIn = (x: number, y: number): Map<number, [number, number]> => {
+    const out = new Map<number, [number, number]>();
+    for (let i = 0; i < xs.length; i++) {
+      const d = Math.hypot(xs[i] - x, ys[i] - y) * S;
+      if (d > snapM) continue;
+      const had = out.get(network[i]);
+      if (!had || d < had[1]) out.set(network[i], [i, d]);
+    }
+    return out;
+  };
+  const starts = nearestIn(fx, fy), ends = nearestIn(tx, ty);
+  let start = -1, end = -1, least = Infinity;
+  for (const [net, [n0, d0]] of starts) {
+    const there = ends.get(net);
+    if (there && d0 + there[1] < least) { least = d0 + there[1]; start = n0; end = there[0]; }
+  }
+  if (start < 0 || start === end) return null;
+  const cost = new Float64Array(xs.length).fill(Infinity);
+  const from = new Int32Array(xs.length).fill(-1);
+  const heap = new Heap();
+  cost[start] = 0;
+  heap.push([0, start]);
+  while (heap.size) {
+    const [c, n] = heap.pop();
+    if (c > cost[n]) continue;
+    if (n === end) break;
+    for (const [m, len] of next[n]) {
+      if (c + len < cost[m]) { cost[m] = c + len; from[m] = n; heap.push([c + len, m]); }
+    }
+  }
+  if (!Number.isFinite(cost[end])) return null;
+  const out: [number, number, number][] = [];
+  for (let n = end; n >= 0; n = from[n]) out.push([xs[n], ys[n], cost[n]]);
+  return out.reverse();
 }

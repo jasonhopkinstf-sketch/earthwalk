@@ -4,10 +4,10 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
 import { latToY, lonToX, metersPerTile, xToLon, yToLat } from "../src/geo.ts";
-import type { Features } from "../src/osm.ts";
+import { MAIN_Z, mainsRound, parseMains, WIDE_Z, type Features, type Mains, type OsmJson } from "../src/osm.ts";
 import { GuestDirectory } from "../src/people.ts";
 import { Rooms, type Way } from "../src/rooms.ts";
-import { laned, planRoute } from "../src/route.ts";
+import { laned, planRoute, ROUTE_FAR_M, ROUTE_LONG_M } from "../src/route.ts";
 import { deedsOf, persona, systemPrompt, Talker, wishFrom, type Ask, type Deed, type Wish } from "../src/talk.ts";
 
 type Msg = Record<string, any>;
@@ -197,6 +197,127 @@ test("the way by road: a long drive comes a leg at a time, each ending nearer th
   assert.ok(asked.size < 30, `only the map along the way was wanted (${asked.size} tiles)`);
   assert.equal(await planRoute(...at(5, 0), ...at(12_000, 0), load, true), null, "beyond ten kilometres nobody is driven");
   assert.equal(await planRoute(...at(5, 0), ...to, tiles([side]), true), null, "roads that lead no nearer are no leg");
+});
+
+test("the way by road: a long drive across a harbour goes round by the main road, not to the water's edge", async () => {
+  const x0 = lonToX(174.75), y0 = latToY(-36.82), S = metersPerTile(y0);
+  const at = (e: number, n: number): [number, number] => [yToLat(y0 - n / S), xToLon(x0 + e / S)];
+  const pt = (e: number, n: number): [number, number] => [x0 + e / S, y0 - n / S];
+  // The place is three kilometres south, over the water. A street runs a kilometre towards it and ends at a wharf.
+  // The main road goes east a kilometre and a half, south over a bridge, and back west to the place.
+  const roads: Features["roads"] = [];
+  let id = 1;
+  for (let k = 0; k < 10; k++) roads.push({ id: id++, cls: "road", width: 6, hw: "residential", pts: [pt(0, -k * 100), pt(0, -(k + 1) * 100)] });
+  const main: [number, number][] = [];
+  for (let k = 0; k <= 15; k++) main.push([k * 100, 0]);
+  for (let k = 1; k <= 30; k++) main.push([1500, -k * 100]);
+  for (let k = 14; k >= 0; k--) main.push([k * 100, -3000]);
+  for (let k = 0; k + 1 < main.length; k++) roads.push({ id: id++, cls: "road", width: 8, hw: "primary", pts: [pt(...main[k]), pt(...main[k + 1])] });
+  const load = async (dx: number, dy: number): Promise<Features> =>
+    ({ buildings: [], roads: roads.filter((r) => Math.floor(r.pts[0][0]) >> 1 === dx && Math.floor(r.pts[0][1]) >> 1 === dy), areas: [], trees: [], addresses: [], coast: [] }) as Features;
+  const lonLat = (p: [number, number]): number[] => { const [lat, lon] = at(...p); return [+lon.toFixed(6), +lat.toFixed(6)]; };
+  const mains = async (): Promise<number[][]> => main.slice(0, -1).map((p, k) => [...lonLat(p), ...lonLat(main[k + 1])]);
+  const to = at(0, -3000);
+  const left = (p: number[]): number => Math.hypot((p[0] - to[0]) * 111_320, (p[1] - to[1]) * 111_320 * Math.cos((36.82 * Math.PI) / 180));
+  const drive = async (roadsFirst: (() => Promise<number[][] | null>) | null): Promise<{ legs: number; driven: number; end: number[]; stuck: boolean }> => {
+    let from = at(0, 0) as number[], legs = 0, driven = 0;
+    for (; legs < 8; legs++) {
+      const leg = await planRoute(from[0], from[1], to[0], to[1], load, true, roadsFirst);
+      if (!leg) return { legs, driven, end: from, stuck: true };
+      driven += leg.metres;
+      from = leg.path.at(-1)!;
+      if (!leg.more) return { legs: legs + 1, driven, end: from, stuck: false };
+    }
+    return { legs, driven, end: from, stuck: true };
+  };
+  const blind = await drive(null);
+  assert.ok(blind.stuck && Math.abs(left(blind.end) - 2000) < 20, `without the main roads the car ends at the wharf (${left(blind.end).toFixed(0)} m short)`);
+  const round = await drive(mains);
+  assert.ok(!round.stuck && left(round.end) < 10, `with them it arrives (${left(round.end).toFixed(0)} m off after ${round.legs} legs)`);
+  assert.ok(Math.abs(round.driven - 6000) < 80, `six kilometres round by the bridge (${round.driven} m)`);
+  assert.ok(round.legs >= 2 && round.legs <= 5, `in a few legs (${round.legs})`);
+  // No main roads to be had: the old way, as before.
+  const none = await drive(async () => null);
+  assert.ok(none.stuck && Math.abs(left(none.end) - 2000) < 20, "main roads that do not come change nothing");
+});
+
+test("the way by road: a drive of tens of kilometres follows a plan of the main roads, made once and kept for its legs", async () => {
+  const x0 = lonToX(174.65), y0 = latToY(-36.94), S = metersPerTile(y0);
+  const at = (e: number, n: number): [number, number] => [yToLat(y0 - n / S), xToLon(x0 + e / S)];
+  const pt = (e: number, n: number): [number, number] => [x0 + e / S, y0 - n / S];
+  // A street runs 800 m north to a main road, which goes east twelve kilometres and then north fourteen;
+  // the place is 500 m down a street off its far end. Twenty-seven kilometres by road, eighteen as the crow flies.
+  const main: [number, number][] = [];
+  for (let k = 0; k <= 120; k++) main.push([k * 100, 0]);
+  for (let k = 1; k <= 140; k++) main.push([12_000, k * 100]);
+  const roads: Features["roads"] = [];
+  let id = 1;
+  for (let k = 0; k < 8; k++) roads.push({ id: id++, cls: "road", width: 6, hw: "residential", pts: [pt(0, -800 + k * 100), pt(0, -700 + k * 100)] });
+  for (let k = 0; k + 1 < main.length; k++) roads.push({ id: id++, cls: "road", width: 8, hw: "primary", pts: [pt(...main[k]), pt(...main[k + 1])] });
+  for (let k = 0; k < 5; k++) roads.push({ id: id++, cls: "road", width: 6, hw: "residential", pts: [pt(12_000 - k * 100, 14_000), pt(11_900 - k * 100, 14_000)] });
+  const load = async (dx: number, dy: number): Promise<Features> =>
+    ({ buildings: [], roads: roads.filter((r) => Math.floor(r.pts[0][0]) >> 1 === dx && Math.floor(r.pts[0][1]) >> 1 === dy), areas: [], trees: [], addresses: [], coast: [] }) as Features;
+  const lonLat = (p: [number, number]): number[] => { const [lat, lon] = at(...p); return [+lon.toFixed(6), +lat.toFixed(6)]; };
+  let asked = 0;
+  const mains = async (): Promise<number[][]> => { asked++; return [main.flatMap(lonLat)]; };
+  const from = at(0, -800), to = at(11_500, 14_000);
+  const left = (p: number[]): number => Math.hypot((p[0] - to[0]) * 111_320, (p[1] - to[1]) * 111_320 * Math.cos((36.9 * Math.PI) / 180));
+  assert.ok(left(from) > ROUTE_LONG_M && left(from) < ROUTE_FAR_M, `a long drive, and not too long (${left(from).toFixed(0)} m)`);
+
+  // Without the main roads nobody is driven so far: legs that each make for the nearest road to the place get nowhere.
+  assert.equal(await planRoute(from[0], from[1], to[0], to[1], load, true, null), null);
+  assert.equal(await planRoute(from[0], from[1], to[0], to[1], load, true, async () => null), null);
+
+  let here = from as number[], legs = 0, driven = 0, askedFarOff = 0;
+  for (; legs < 40; legs++) {
+    const farOff = left(here) > ROUTE_LONG_M;
+    const before = asked;
+    const leg = await planRoute(here[0], here[1], to[0], to[1], load, true, mains);
+    assert.ok(leg, `leg ${legs + 1} from ${left(here).toFixed(0)} m off`);
+    if (farOff) askedFarOff += asked - before;
+    assert.ok(leg.metres <= 3500, `a leg is a few kilometres at most (${leg.metres} m)`);
+    driven += leg.metres;
+    here = leg.path.at(-1)!;
+    if (!leg.more) { legs++; break; }
+  }
+  assert.ok(left(here) < 10, `it arrives (${left(here).toFixed(0)} m off after ${legs} legs)`);
+  assert.ok(Math.abs(driven - 27_300) < 300, `twenty-seven kilometres by the main road (${driven} m)`);
+  assert.ok(legs >= 10 && legs <= 30, `a leg every couple of kilometres (${legs})`);
+  assert.equal(askedFarOff, 1, "the plan is made once, and its legs follow it");
+
+  // Farther than anybody is driven.
+  const away = at(0, ROUTE_FAR_M + 5000);
+  assert.equal(await planRoute(from[0], from[1], away[0], away[1], load, true, mains), null);
+});
+
+test("the main roads of a wide area: the close squares for a few kilometres, wide squares of the bigger roads for a long drive", async () => {
+  const levels: number[] = [];
+  const fetchOne = (async (_x: number, _y: number, _ask: unknown, _wait: unknown, z: number = MAIN_Z): Promise<Mains | null> => { levels.push(z); return [[174.6, -36.9, 174.7, -36.9]]; }) as unknown as Parameters<typeof mainsRound>[4];
+  // Across the Waitemata: a handful of the close squares.
+  assert.ok(await mainsRound(174.72, -36.87, 174.82, -36.80, fetchOne));
+  assert.ok(levels.length >= 1 && levels.length <= 6 && !levels.some((z) => z !== MAIN_Z));
+  // Titirangi to Leigh: too many of those, so the wide ones.
+  levels.length = 0;
+  assert.ok(await mainsRound(174.59, -36.99, 174.87, -36.24, fetchOne));
+  assert.ok(levels.length > 1 && levels.length <= 15 && !levels.some((z) => z !== WIDE_Z), `${levels.length} wide squares`);
+  // Auckland to Wellington: nobody is driven that far.
+  levels.length = 0;
+  assert.equal(await mainsRound(174.7, -41.3, 174.8, -36.8, fetchOne), null);
+  assert.equal(levels.length, 0);
+
+  // The wide squares are thinned: a point every thirty metres or so, but never an end of a road nor a point two roads share.
+  const geometry = (pts: [number, number][]) => pts.map(([lon, lat]) => ({ lat, lon }));
+  const long: [number, number][] = [];
+  for (let k = 0; k <= 100; k++) long.push([174.7 + k * 0.00005, -36.9]); // a point every four and a half metres
+  const side: [number, number][] = [[174.7 + 37 * 0.00005, -36.9], [174.7 + 37 * 0.00005, -36.899]];
+  const json = { elements: [{ type: "way", id: 1, geometry: geometry(long) }, { type: "way", id: 2, geometry: geometry(side) }] } as unknown as OsmJson;
+  const whole = parseMains(json), thin = parseMains(json, 30);
+  assert.equal(whole[0].length, 202);
+  assert.ok(thin[0].length < 40 && thin[0].length > 20, `thinned from 101 points to ${thin[0].length / 2}`);
+  assert.deepEqual([thin[0][0], thin[0].at(-2)], [whole[0][0], whole[0].at(-2)], "its ends are kept");
+  const joint = +side[0][0].toFixed(6);
+  assert.ok(thin[0].includes(joint), "and so is where the side road joins it");
+  assert.deepEqual(thin[1], whole[1]);
 });
 
 test("in a room: a long drive is sent a leg at a time, the next as the rider nears the end of each", async () => {

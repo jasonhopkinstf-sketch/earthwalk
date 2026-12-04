@@ -445,7 +445,7 @@ How to answer:
 function roadFact(p: { metres: number; road?: number; noRoad?: boolean }): string {
   if (typeof p.road === "number") return `; by road it is ${far(p.road)}, and a taxi or a ride can drive there`;
   if (p.noRoad) return "; no road was found that goes all the way there";
-  if (p.metres > ROUTE_FAR_M) return "; too far to drive along the roads (more than 10 km), so a taxi or a ride jumps there";
+  if (p.metres > ROUTE_FAR_M) return `; too far to drive along the roads (more than ${ROUTE_FAR_M / 1000} km), so a taxi or a ride jumps there`;
   if (p.metres > ROUTE_MAX_M) return "; a long drive: a taxi or a ride follows the roads as far as they go towards it, and jumps the rest if they give out";
   return "";
 }

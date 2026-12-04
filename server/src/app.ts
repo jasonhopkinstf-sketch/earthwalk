@@ -11,7 +11,7 @@ import { Elevation } from "./elevation.ts";
 import { CHUNK_Z } from "./geo.ts";
 import { generateLabels, LABELS_REV, partialLabels } from "./labels.ts";
 import { geocode, geocodeAround, geocodeNear, placeDetail as reverseDetail, placeName as reversePlace, type Place, type PlaceDetail } from "./geocode.ts";
-import { laned, planRoute, type Route } from "./route.ts";
+import { laned, planRoute, ROUTE_LONG_M, type Route } from "./route.ts";
 import { drivesLeft } from "./traffic.ts";
 import { planCourse } from "./race.ts";
 import { authUrl, googleSignIn, type GoogleOptions } from "./google.ts";
@@ -249,8 +249,11 @@ export function createApp(options: AppOptions = {}): App {
     // (`at`: the game asking knows where the place is already, from an answer of the guide.)
     const found = at ? { name: place, lat: at.lat, lon: at.lon } : await findNear(place, lat, lon);
     if (!found) return null;
+    // (A long drive is planned along the main roads of the country between, and the first time anybody drives that
+    // way they have to be fetched: it is waited for longer, since without them there is no drive at all.)
+    const long = Math.hypot((found.lat - lat) * 111_320, (found.lon - lon) * 111_320 * Math.cos((lat * Math.PI) / 180)) > ROUTE_LONG_M;
     const driven = sp === "car" || sp === "tractor" || sp === "taxi"
-      ? await Promise.race([routeBetween(lat, lon, found.lat, found.lon, true).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 12_000).unref())])
+      ? await Promise.race([routeBetween(lat, lon, found.lat, found.lon, true).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), long ? 45_000 : 12_000).unref())])
       : null;
     // (Driven on the car's own side of the road, not down the middle of it.)
     return { name: found.name.split(",").slice(0, 2).join(","), lat: found.lat, lon: found.lon, ...(driven ? { path: laned(driven, drivesLeft(lat, lon)), ...(drivesLeft(lat, lon) ? { left: true } : {}), ...(narrowest(driven) ? { w: narrowest(driven) } : {}), ...(driven.more ? { more: true } : {}) } : {}) };

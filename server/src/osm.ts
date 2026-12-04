@@ -1184,6 +1184,120 @@ function addOthers(f: Features, extra: OsmJson | null, others: Others, dx: numbe
   return f;
 }
 
+// ---------------------------------------------------------------- the main roads of a wide area
+
+/**
+ * The main roads (motorways down to tertiary roads, and their slip roads) of a wide square of country,
+ * each as longitudes and latitudes in turn: lon, lat, lon, lat. A long drive is planned along these
+ * first, so that it goes round a harbour by the bridge and not to the water's edge nearest the place
+ * (route.ts). They are small (a city's are a megabyte or two), asked of Overpass once and kept.
+ */
+export type Mains = number[][];
+export const MAIN_Z = 11;
+/**
+ * The same for a drive of a hundred kilometres, which no handful of those squares covers: squares twice as
+ * wide, kept to the bigger roads (motorways down to secondary roads) and thinned to a point every few tens
+ * of metres. Those of the whole Auckland region, from the Manukau Heads to Wellsford, come to under two megabytes.
+ */
+export const WIDE_Z = 10;
+const WIDE_THIN_M = 30;
+const mainRel = (mx: number, my: number, z = MAIN_Z): string => (z === MAIN_Z ? `osm/main/v1/${MAIN_Z}/${mx}/${my}.json` : `osm/main/wide/v1/${z}/${mx}/${my}.json`);
+const mainLoads = new Map<string, Promise<Mains | null>>();
+const mainRest = new Map<string, number>();
+const mainKept = new Map<string, Mains>();
+const MAIN_KEPT = 20;
+const MAIN_WAIT_MS = 7000;
+/** A long drive waits longer for its squares than a short one does: without them it is not driven at all. */
+const WIDE_WAIT_MS = 40_000;
+/** The most squares a box may touch, of the close kind and of the wide kind. */
+const MAIN_MOST = 6;
+const WIDE_MOST = 15;
+
+/**
+ * Takes the roads out of an Overpass answer given with `out geom`. `thinM` leaves out points nearer than
+ * that to the one before, but never an end of a road nor a point two roads share: those are where they join.
+ */
+export function parseMains(json: OsmJson, thinM = 0): Mains {
+  const out: Mains = [];
+  const ways = (json.elements as unknown as { type: string; geometry?: ({ lat: number; lon: number } | null)[] }[]).filter((el) => el.type === "way" && el.geometry);
+  const times = new Map<string, number>();
+  if (thinM > 0) {
+    for (const el of ways) for (const g of el.geometry!) if (g) { const key = `${g.lon.toFixed(6)},${g.lat.toFixed(6)}`; times.set(key, (times.get(key) ?? 0) + 1); }
+  }
+  for (const el of ways) {
+    const road: number[] = [];
+    const points = el.geometry!.filter((g): g is { lat: number; lon: number } => !!g);
+    let lon0 = 0, lat0 = 0;
+    points.forEach((g, i) => {
+      if (thinM > 0 && i > 0 && i < points.length - 1 && times.get(`${g.lon.toFixed(6)},${g.lat.toFixed(6)}`) === 1
+        && Math.hypot((g.lon - lon0) * 111_320 * Math.cos((g.lat * Math.PI) / 180), (g.lat - lat0) * 111_320) < thinM) return;
+      road.push(+g.lon.toFixed(6), +g.lat.toFixed(6));
+      lon0 = g.lon; lat0 = g.lat;
+    });
+    if (road.length >= 4) out.push(road);
+  }
+  return out;
+}
+
+/**
+ * The main roads of one MAIN_Z square, or null when they are not kept and do not come within a few seconds (they
+ * are still fetched, for the next to ask). `z`: WIDE_Z for one of the wide squares of a long drive.
+ */
+export async function fetchMains(mx: number, my: number, ask: (query: string) => Promise<OsmJson> = (query) => pool.add(() => askServers(query)).promise, waitMs = MAIN_WAIT_MS, z = MAIN_Z): Promise<Mains | null> {
+  const rel = mainRel(mx, my, z);
+  const wide = z !== MAIN_Z;
+  const kept = mainKept.get(rel);
+  if (kept) return kept;
+  const keep = (mains: Mains): Mains => {
+    mainKept.set(rel, mains);
+    if (mainKept.size > MAIN_KEPT) mainKept.delete(mainKept.keys().next().value!);
+    return mains;
+  };
+  const cached = await cacheRead(rel);
+  if (cached) return keep(JSON.parse(cached.toString("utf8")) as Mains);
+  if (!SOURCES.includes("overpass")) return null;
+  let load = mainLoads.get(rel);
+  if (!load) {
+    if (Date.now() < (mainRest.get(rel) ?? 0)) return null;
+    const bb = `(${yToLat(my + 1, z)},${xToLon(mx, z)},${yToLat(my, z)},${xToLon(mx + 1, z)})`;
+    load = ask(`[out:json][timeout:${wide ? 60 : 40}];way["highway"~"^(motorway|trunk|primary|secondary${wide ? "" : "|tertiary"})(_link)?$"]${bb};out geom qt;`).then(async (json) => {
+      const mains = parseMains(json, wide ? WIDE_THIN_M : 0);
+      await cacheWrite(rel, JSON.stringify(mains));
+      return keep(mains);
+    }, (err) => {
+      if (mainRest.size > 500) mainRest.clear();
+      mainRest.set(rel, Date.now() + 10 * 60_000);
+      say(`map: no main roads for square ${z}/${mx}/${my} this time (${err instanceof Error ? err.message : String(err)})`);
+      return null;
+    }).finally(() => { mainLoads.delete(rel); });
+    mainLoads.set(rel, load);
+  }
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), waitMs); });
+  try {
+    return await Promise.race([load, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The main roads of every square a box touches, or null when any is not to be had (or the box is too wide):
+ * the close squares when a few of them cover it, and for a long drive the wide ones with the bigger roads only.
+ */
+export async function mainsRound(west: number, south: number, east: number, north: number, fetchOne: typeof fetchMains = fetchMains): Promise<Mains | null> {
+  for (const [z, most, waitMs] of [[MAIN_Z, MAIN_MOST, MAIN_WAIT_MS], [WIDE_Z, WIDE_MOST, WIDE_WAIT_MS]] as const) {
+    const x0 = Math.floor(lonToX(west, z)), x1 = Math.floor(lonToX(east, z)), y0 = Math.floor(latToY(north, z)), y1 = Math.floor(latToY(south, z));
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > most) continue;
+    const asked: Promise<Mains | null>[] = [];
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) asked.push(fetchOne(x, y, undefined, waitMs, z));
+    const all = await Promise.all(asked);
+    if (all.some((m) => !m)) return null;
+    return all.flatMap((m) => m!);
+  }
+  return null;
+}
+
 const parsed = new Map<string, Features>();
 /**
  * How heavy each parsed tile is, as the number of things in its map (points, ways and relations): a
