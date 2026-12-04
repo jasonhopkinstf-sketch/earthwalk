@@ -1,6 +1,8 @@
 // Fetches raw OpenStreetMap data for an area and turns it into the features the
 // world generator understands: buildings, roads and ground-cover areas.
 
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { roofPaint, wallPaint } from "./paint.ts";
 import { CHUNK_Z, hash32, latToY, lonToX, metersPerTile, xToLon, yToLat } from "./geo.ts";
 import { cacheHas, cacheRead, cacheWrite } from "./cache.ts";
@@ -132,7 +134,7 @@ export interface OsmJson { elements: OsmElement[] }
 // ---------------------------------------------------------------- fetching
 
 const OVERPASS_URLS = (process.env.EARTHWALK_OVERPASS_URLS ??
-  "https://overpass-api.de/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass.private.coffee/api/interpreter")
+  "https://overpass-api.de/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass.private.coffee/api/interpreter,https://overpass.openstreetmap.fr/api/interpreter")
   .split(",").map((s) => s.trim()).filter(Boolean);
 const OSM_API_URL = process.env.EARTHWALK_OSM_API_URL ?? "https://api.openstreetmap.org/api/0.6";
 /** "overpass,osmapi" tries the Overpass servers first, then the main OSM API. */
@@ -1216,6 +1218,16 @@ export const MAIN_Z = 11;
 export const WIDE_Z = 10;
 const WIDE_THIN_M = 30;
 const mainRel = (mx: number, my: number, z = MAIN_Z): string => (z === MAIN_Z ? `osm/main/v1/${MAIN_Z}/${mx}/${my}.json` : `osm/main/wide/v1/${z}/${mx}/${my}.json`);
+/**
+ * Main roads that come with the server (the seed folder, laid out as the cache is): the wide squares of the
+ * Auckland region, from north of Leigh to the Waikato. A long drive there is planned from these when the cache
+ * has none, so it does not hang on the free map servers answering that day. (On 2026-12-05 all of them refused
+ * for hours, and a taxi from Leigh to Titirangi jumped instead of driving.)
+ */
+const SEED_DIR = fileURLToPath(new URL("../seed/", import.meta.url));
+export async function seedRead(rel: string): Promise<Buffer | null> {
+  return readFile(SEED_DIR + rel).catch(() => null);
+}
 const mainLoads = new Map<string, Promise<Mains | null>>();
 const mainRest = new Map<string, number>();
 const mainKept = new Map<string, Mains>();
@@ -1269,6 +1281,8 @@ export async function fetchMains(mx: number, my: number, ask: (query: string) =>
   };
   const cached = await cacheRead(rel);
   if (cached) return keep(JSON.parse(cached.toString("utf8")) as Mains);
+  const seeded = wide ? await seedRead(rel) : null;
+  if (seeded) return keep(JSON.parse(seeded.toString("utf8")) as Mains);
   if (!SOURCES.includes("overpass")) return null;
   let load = mainLoads.get(rel);
   if (!load) {

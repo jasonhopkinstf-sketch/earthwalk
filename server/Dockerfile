@@ -8,6 +8,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY src ./src
+COPY seed ./seed
 COPY public ./public
 
 # Downloaded map data and built chunks. Mount a persistent disk here so they survive restarts.

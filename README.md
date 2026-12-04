@@ -582,7 +582,10 @@ very slow (`server/src/osm.ts`). The server asks for a block of two by two data 
 asks the Overpass servers first and, if they have said nothing after a few seconds, the main
 OpenStreetMap service as well, and uses whichever answers first. A server that fails is rested for a
 while. The main service allows each caller only so much an hour, and says when to come back; the
-server does as it is told. The server also looks ahead (`server/src/ahead.ts`): it hears where every
+server does as it is told. The plan of a long drive needs the bigger roads of the whole country
+between, which only the Overpass servers give; those of the Auckland region (north of Leigh to the
+Waikato) come with the server in `server/seed/`, laid out as the cache is, so a long drive there
+does not hang on them answering that day. The server also looks ahead (`server/src/ahead.ts`): it hears where every
 player is, works out which way each is travelling and how fast, and quietly downloads the map for the
 ground they will reach in the next two minutes, so a train or a car does not run off the edge of
 what is built. What each map server did is written in the log ("map: ..."), since "the world is slow

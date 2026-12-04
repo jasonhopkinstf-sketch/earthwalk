@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
 import { latToY, lonToX, metersPerTile, xToLon, yToLat } from "../src/geo.ts";
-import { MAIN_Z, mainsRound, parseMains, WIDE_Z, type Features, type Mains, type OsmJson } from "../src/osm.ts";
+import { MAIN_Z, mainsRound, parseMains, seedRead, WIDE_Z, type Features, type Mains, type OsmJson } from "../src/osm.ts";
 import { GuestDirectory } from "../src/people.ts";
 import { Rooms, type Way } from "../src/rooms.ts";
 import { laned, planRoute, ROUTE_FAR_M, ROUTE_LONG_M } from "../src/route.ts";
@@ -358,6 +359,43 @@ test("the main roads of a wide area: the close squares for a few kilometres, wid
   const joint = +side[0][0].toFixed(6);
   assert.ok(thin[0].includes(joint), "and so is where the side road joins it");
   assert.deepEqual(thin[1], whole[1]);
+});
+
+test("the main roads of the Auckland region come with the server, so a long drive there needs no map server", async () => {
+  // Only what comes with the server, and no map server asked: a drive from Leigh to the Waitakere Ranges is planned.
+  let missing = 0;
+  const seededOnly = (async (x: number, y: number, _ask: unknown, _wait: unknown, z: number = MAIN_Z): Promise<Mains | null> => {
+    const file = z === WIDE_Z ? await seedRead(`osm/main/wide/v1/${z}/${x}/${y}.json`) : null;
+    if (!file) { missing++; return null; }
+    return JSON.parse(file.toString("utf8")) as Mains;
+  }) as Parameters<typeof mainsRound>[4];
+  const mains = (west: number, south: number, east: number, north: number): Promise<Mains | null> => mainsRound(west, south, east, north, seededOnly);
+  const roads = await mains(174.60, -36.98, 174.83, -36.27);
+  assert.ok(roads && roads.length > 500, `the bigger roads between the two (${roads?.length})`);
+  for (const road of roads) assert.ok(road.length >= 4 && road.length % 2 === 0 && road.every((n) => Number.isFinite(n)));
+  assert.equal(missing, 0, "every square of the way is there");
+  // They join up: from the main road nearest Leigh, the one nearest Titirangi is reached.
+  const ids = new Map<string, number>(), next: number[][] = [], at: [number, number][] = [];
+  const node = (lon: number, lat: number): number => {
+    const key = `${lon},${lat}`;
+    let id = ids.get(key);
+    if (id === undefined) { ids.set(key, (id = at.length)); at.push([lon, lat]); next.push([]); }
+    return id;
+  };
+  for (const road of roads) for (let i = 0; i + 3 < road.length; i += 2) { const a = node(road[i], road[i + 1]), b = node(road[i + 2], road[i + 3]); next[a].push(b); next[b].push(a); }
+  const nearest = (lon: number, lat: number): [number, number] => {
+    let best = -1, least = Infinity;
+    at.forEach(([x, y], i) => { const d = Math.hypot((x - lon) * 89_500, (y - lat) * 111_320); if (d < least) { least = d; best = i; } });
+    return [best, least];
+  };
+  const [leigh, leighOff] = nearest(174.7987, -36.2997), [titirangi, titirangiOff] = nearest(174.6299, -36.9505);
+  assert.ok(leighOff < 2500 && titirangiOff < 2500, `a main road near each end (${leighOff.toFixed(0)} m, ${titirangiOff.toFixed(0)} m)`);
+  const seen = new Set([leigh]), queue = [leigh];
+  while (queue.length) for (const n of next[queue.pop()!]) if (!seen.has(n)) { seen.add(n); queue.push(n); }
+  assert.ok(seen.has(titirangi), "the main roads join Leigh to Titirangi");
+  assert.equal(await seedRead("osm/main/wide/v1/10/1/1.json"), null, "a square that does not come with the server");
+  assert.match(readFileSync(new URL("../src/osm.ts", import.meta.url), "utf8"), /const seeded = wide \? await seedRead\(rel\) : null;\s+if \(seeded\) return keep/, "asked for before any map server");
+  assert.match(readFileSync(new URL("../Dockerfile", import.meta.url), "utf8"), /COPY seed \.\/seed/,"and it goes into the server's image");
 });
 
 test("in a room: a long drive is sent a leg at a time, the next as the rider nears the end of each", async () => {
