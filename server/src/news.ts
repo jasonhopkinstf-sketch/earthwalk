@@ -11,6 +11,16 @@ export interface NewsEntry { version: string; date: string; title: string; items
 
 export const NEWS: NewsEntry[] = [
   {
+    version: "0.2.57", date: "2026-12-05", title: "Long drives, at your speed, with a camera at the roadside",
+    items: [
+      { text: "A taxi, or your own car, now drives you up to 150 km: right across Auckland, or from Titirangi out to Leigh. It plans the way along the main roads." },
+      { text: "A drive goes at each road's own speed: about 50 in town and 100 on the motorway, slower through the bends. It passes slower cars." },
+      { text: "While it drives, 1 is a step slower and 2 a step faster, from a crawl up to really fast. The menu has Drive slower and Drive faster." },
+      { text: "V has a new view while you ride: from the roadside. A camera ahead watches your car come by, then moves on to the next spot." },
+      { text: "When a newer version is out, a card says so: what is in it, and a button to download it. The menu has Get the newest version.", in: "windows" },
+    ],
+  },
+  {
     version: "0.2.56", date: "2026-12-05", title: "First steps, and walking while you type",
     items: [
       { text: "Somebody new gets six things to try, one at a time: look round, walk, fly, ride, chat, the menu. Backspace skips one. The menu has them under The basics." },
