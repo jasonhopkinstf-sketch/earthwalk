@@ -216,7 +216,12 @@ export async function planRoute(
   let box: [number, number, number, number] | null = null;
   const long = crow > ROUTE_LONG_M;
   if (leg && mains) {
-    const plan = await (long ? planKept(fx, fy, tx, ty, S, mains) : alongMains(fx, fy, tx, ty, S, mains)).catch(() => null);
+    // (Near the place the close squares of main roads are asked for. When they do not come, a long drive still
+    // has the plan it was following: without it the last kilometres make straight for the place, and end at
+    // the water's edge where the road goes round a harbour.)
+    const plan = await (long
+      ? planKept(fx, fy, tx, ty, S, mains)
+      : alongMains(fx, fy, tx, ty, S, mains).catch(() => null).then((near) => near ?? planKept(fx, fy, tx, ty, S, mains, true))).catch(() => null);
     // (A car some way from the plan's first road makes for that road first: `off` is how far it is.)
     const off = plan ? Math.hypot(plan[0][0] - fx, plan[0][1] - fy) * S : 0;
     for (let reach = LEG_M; plan && !via && reach >= LEG_M / 4; reach /= 2) {
@@ -396,10 +401,10 @@ export async function planRoute(
 /**
  * The plan of a long drive, which is made once and kept for the legs that follow: each leg asks from where
  * the last ended, which is on the plan, and is given the rest of it from there. A car that has left the
- * plan (its driver took the wheel) has a new one made.
+ * plan (its driver took the wheel) has a new one made. (`onlyKept`: none is made, and nothing is asked for.)
  */
 const plans = new WeakMap<MainsLoader, Map<string, { plan: [number, number, number][]; at: number }>>();
-async function planKept(fx: number, fy: number, tx: number, ty: number, S: number, mains: MainsLoader): Promise<[number, number, number][] | null> {
+async function planKept(fx: number, fy: number, tx: number, ty: number, S: number, mains: MainsLoader, onlyKept = false): Promise<[number, number, number][] | null> {
   let kept = plans.get(mains);
   if (!kept) plans.set(mains, (kept = new Map()));
   const key = `${tx.toFixed(3)},${ty.toFixed(3)}`;
@@ -417,6 +422,7 @@ async function planKept(fx: number, fy: number, tx: number, ty: number, S: numbe
       return had.plan.slice(nearest).map(([x, y, m]) => [x, y, m - m0]);
     }
   }
+  if (onlyKept) return null;
   const plan = await alongMains(fx, fy, tx, ty, S, mains, LONG_SNAP_M);
   if (plan) {
     kept.delete(key);

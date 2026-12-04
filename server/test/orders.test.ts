@@ -290,6 +290,46 @@ test("the way by road: a drive of tens of kilometres follows a plan of the main 
   assert.equal(await planRoute(from[0], from[1], away[0], away[1], load, true, mains), null);
 });
 
+test("the way by road: a long drive keeps to its plan over the last kilometres when the close main roads do not come", async () => {
+  const x0 = lonToX(174.75), y0 = latToY(-36.32), S = metersPerTile(y0);
+  const at = (e: number, n: number): [number, number] => [yToLat(y0 - n / S), xToLon(x0 + e / S)];
+  const pt = (e: number, n: number): [number, number] => [x0 + e / S, y0 - n / S];
+  // The main road comes fourteen kilometres from the west, goes on east a kilometre and a half, south over a
+  // bridge and back west to the place, which is three kilometres south of where a street leaves the main road
+  // for a wharf. Twenty kilometres by road.
+  const main: [number, number][] = [];
+  for (let k = -140; k <= 15; k++) main.push([k * 100, 0]);
+  for (let k = 1; k <= 30; k++) main.push([1500, -k * 100]);
+  for (let k = 14; k >= 0; k--) main.push([k * 100, -3000]);
+  const roads: Features["roads"] = [];
+  let id = 1;
+  for (let k = 0; k < 10; k++) roads.push({ id: id++, cls: "road", width: 6, hw: "residential", pts: [pt(0, -k * 100), pt(0, -(k + 1) * 100)] });
+  for (let k = 0; k + 1 < main.length; k++) roads.push({ id: id++, cls: "road", width: 8, hw: "primary", pts: [pt(...main[k]), pt(...main[k + 1])] });
+  const load = async (dx: number, dy: number): Promise<Features> =>
+    ({ buildings: [], roads: roads.filter((r) => Math.floor(r.pts[0][0]) >> 1 === dx && Math.floor(r.pts[0][1]) >> 1 === dy), areas: [], trees: [], addresses: [], coast: [] }) as Features;
+  const lonLat = (p: [number, number]): number[] => { const [lat, lon] = at(...p); return [+lon.toFixed(6), +lat.toFixed(6)]; };
+  const from = at(-14_000, 0), to = at(0, -3000);
+  const left = (p: number[]): number => Math.hypot((p[0] - to[0]) * 111_320, (p[1] - to[1]) * 111_320 * Math.cos((36.32 * Math.PI) / 180));
+  assert.ok(left(from) > ROUTE_LONG_M, `a long drive (${left(from).toFixed(0)} m)`);
+  const drive = async (mains: () => Promise<number[][] | null>): Promise<{ legs: number; driven: number; end: number[]; stuck: boolean }> => {
+    let here = from as number[], legs = 0, driven = 0;
+    for (; legs < 30; legs++) {
+      const leg = await planRoute(here[0], here[1], to[0], to[1], load, true, mains);
+      if (!leg) return { legs, driven, end: here, stuck: true };
+      driven += leg.metres;
+      here = leg.path.at(-1)!;
+      if (!leg.more) return { legs: legs + 1, driven, end: here, stuck: false };
+    }
+    return { legs, driven, end: here, stuck: true };
+  };
+  // The map servers answer once, for the plan of the whole drive, and then no more.
+  let asked = 0;
+  const once = await drive(async () => (asked++ ? null : [main.flatMap(lonLat)]));
+  assert.ok(asked > 1, "the close main roads were asked for, and did not come");
+  assert.ok(!once.stuck && left(once.end) < 10, `it arrives all the same (${left(once.end).toFixed(0)} m off after ${once.legs} legs)`);
+  assert.ok(Math.abs(once.driven - 20_000) < 200, `twenty kilometres, round by the bridge (${once.driven} m)`);
+});
+
 test("the main roads of a wide area: the close squares for a few kilometres, wide squares of the bigger roads for a long drive", async () => {
   const levels: number[] = [];
   const fetchOne = (async (_x: number, _y: number, _ask: unknown, _wait: unknown, z: number = MAIN_Z): Promise<Mains | null> => { levels.push(z); return [[174.6, -36.9, 174.7, -36.9]]; }) as unknown as Parameters<typeof mainsRound>[4];
