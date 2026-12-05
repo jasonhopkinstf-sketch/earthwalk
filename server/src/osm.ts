@@ -1375,10 +1375,9 @@ export function loadFeatures(
   if (!load) {
     load = (async () => {
       const had = parsed.get(key);
-      let json: OsmJson;
-      let extra: OsmJson | null;
-      let more: Others;
-      const weigh = (raw: OsmJson): number => raw.elements.length + (extra?.elements.length ?? 0) + (more.overture?.buildings.length ?? 0) * 6;
+      let extra: OsmJson | null | undefined;
+      let more: Others | undefined;
+      const weigh = (raw: OsmJson): number => raw.elements.length + (extra?.elements.length ?? 0) + (more?.overture?.buildings.length ?? 0) * 6;
       if (had?.partial) {
         // Parsed without its extras, or without what another source has: it is left as it is until
         // something it lacks has come, and only then read and parsed again (afresh, since what was worked
@@ -1389,17 +1388,19 @@ export function loadFeatures(
         if (!came && !cameToo.overture && !cameToo.cover) return had;
       } else if (fetcher === fetchOsmTile && !onDisk.has(tileRel(dx, dy)) && !(await cacheHas(tileRel(dx, dy))) && !(await cacheHas(oldTileRel(dx, dy)))) {
         // Not downloaded yet: the map, its extras and the other sources are asked for together, since all
-        // take a while. (Downloads go two at a time as it is, so few raw tiles are held this way.)
-        [json, extra, more] = await Promise.all([fetcher(dx, dy), extras(dx, dy), others(dx, dy)]);
-        const fresh = addOthers(parseOsm(json, extra), extra, more, dx, dy);
-        keepParsed(key, fresh, weigh(json));
-        return fresh;
+        // take a while. The raw map is let go of as soon as it has come (it is in the cache by then) and is
+        // read again below, two at a time, once the rest is in. Held raw (ten times its file) while slow
+        // extras were waited for, the dozen tiles of one leg of a long drive through country nobody had
+        // visited were all in memory at once. (On 2026-12-05 the live server restarted under a fast drive
+        // from Leigh; on a test machine that drive peaked 90 MB higher the first time than the second.)
+        [, extra, more] = await Promise.all([fetcher(dx, dy).then(() => null), extras(dx, dy), others(dx, dy)]);
       }
-      [extra, more] = await Promise.all([extras(dx, dy), others(dx, dy)]);
+      if (more === undefined) [extra, more] = await Promise.all([extras(dx, dy), others(dx, dy)]);
+      const [withExtra, withMore] = [extra ?? null, more];
       // The extras first, and only then the tile itself, read and parsed and let go of at once.
       return reading.run(async () => {
         const raw = await fetcher(dx, dy);
-        const fresh = addOthers(parseOsm(raw, extra), extra, more, dx, dy);
+        const fresh = addOthers(parseOsm(raw, withExtra), withExtra, withMore, dx, dy);
         keepParsed(key, fresh, weigh(raw));
         return fresh;
       });
