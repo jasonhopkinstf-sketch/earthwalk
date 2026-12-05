@@ -11,6 +11,19 @@ export interface NewsEntry { version: string; date: string; title: string; items
 
 export const NEWS: NewsEntry[] = [
   {
+    version: "0.2.58", date: "2026-12-05", title: "Friends on the maps, and rooms you can see",
+    items: [
+      { text: "Whatever you say hello to is now a friend: a light-blue heart on the little map (M) and the world map (N), where you last talked to it." },
+      { text: "A friend who asked you a favour is named on the map. When it is off the little map, an arrow at the edge points the way back." },
+      { text: "Click a friend's heart on the world map (N) to take a taxi there, fly there or go at once." },
+      { text: "Change room... lists the rooms with people in them, and rooms you have been in, as buttons to click. /rooms says them in the chat." },
+      { text: "When you arrive, the chat tells you which other rooms have people in them." },
+      { text: "The start page shows the rooms with people in them, to click.", in: "browser" },
+      { text: "A long taxi or car drive in the Auckland region now drives even when the free map servers are busy. Before, it could jump you there instead." },
+      { text: "On the maps, the green mark for other players is now called Another player." },
+    ],
+  },
+  {
     version: "0.2.57", date: "2026-12-05", title: "Long drives, at your speed, with a camera at the roadside",
     items: [
       { text: "A taxi, or your own car, now drives you up to 150 km: right across Auckland, or from Titirangi out to Leigh. It plans the way along the main roads." },
