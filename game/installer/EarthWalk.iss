@@ -23,6 +23,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\EarthWalk.exe
+SetupIconFile=..\Build\Windows\Application.ico
 PrivilegesRequired=admin
 
 [Languages]

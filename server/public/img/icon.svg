@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1B3A5C"/>
+      <stop offset="1" stop-color="#0A1A2E"/>
+    </linearGradient>
+    <radialGradient id="sea" cx="0.38" cy="0.32" r="0.75">
+      <stop offset="0" stop-color="#5AB8FF"/>
+      <stop offset="1" stop-color="#1D5FB8"/>
+    </radialGradient>
+    <clipPath id="globe"><circle cx="256" cy="256" r="160"/></clipPath>
+    <g id="foot">
+      <ellipse cx="0" cy="6" rx="13" ry="21"/>
+      <circle cx="-8" cy="-22" r="5"/>
+      <circle cx="2" cy="-25" r="5"/>
+      <circle cx="11" cy="-20" r="4.5"/>
+    </g>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="160" fill="url(#sea)"/>
+  <g clip-path="url(#globe)">
+    <path d="M110 170 Q150 120 214 132 Q250 150 232 192 Q256 228 214 250 Q176 270 168 312 Q140 330 110 300 Q84 240 110 170 Z" fill="#4CC779"/>
+    <path d="M300 116 Q360 110 392 160 Q420 220 392 268 Q370 300 380 340 Q350 392 310 372 Q292 330 312 300 Q330 262 296 236 Q270 200 300 116 Z" fill="#4CC779"/>
+    <g fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="5">
+      <ellipse cx="256" cy="256" rx="70" ry="160"/>
+      <path d="M96 256 L416 256"/>
+      <path d="M116 180 Q256 210 396 180"/>
+      <path d="M116 332 Q256 302 396 332"/>
+    </g>
+  </g>
+  <circle cx="256" cy="256" r="160" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="6"/>
+  <path d="M120 360 Q190 400 236 330 Q276 266 330 262" fill="none" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round" stroke-dasharray="1 28"/>
+  <g transform="translate(338,250)">
+    <path d="M0 0 C-14 -26 -52 -54 -52 -94 A52 52 0 0 1 52 -94 C52 -54 14 -26 0 0 Z" fill="#FF5A3C" stroke="#0A1A2E" stroke-width="6" stroke-linejoin="round"/>
+    <circle cx="0" cy="-94" r="20" fill="#FFFFFF"/>
+  </g>
+</svg>
